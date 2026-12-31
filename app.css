@@ -34,6 +34,14 @@ h2{font-size:20px;margin:28px 0 12px;font-weight:700}
 .dx{display:grid;gap:4px;justify-items:start}.beat{min-height:44px;padding:8px 14px;border-radius:14px;background:var(--card2);font-weight:650;text-align:left}
 .past{display:grid;grid-template-columns:72px 1fr auto;gap:10px;padding:12px 0;border-top:1px solid var(--line)}.past span{white-space:pre-wrap}
 .past.wide{grid-template-columns:1fr auto}
+/* trends */
+.gear{width:44px;height:44px;display:grid;place-items:center;color:var(--dim);flex:none}.gear svg{width:26px;height:26px}
+.trs{display:grid;gap:18px}.tr{display:grid;grid-template-columns:40px 1fr;gap:14px;align-items:center}
+.arrow{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;background:var(--card2);color:var(--dim)}.arrow svg{width:20px;height:20px}.arrow.mv{background:var(--ink);color:#10131c}
+.proj{display:grid;gap:3px}.proj b{font-size:19px}
+.key{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:14px;color:var(--dim);margin-bottom:10px;min-height:46px;align-content:start}.key>b{flex-basis:100%;color:var(--ink)}.key span b{color:var(--ink)}.key i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px}
+.chart{display:block;width:100%;height:auto;touch-action:pan-y;margin-bottom:8px}.chart:focus{outline:none}.chart:focus .hair{opacity:1}.chart text{font-size:11px;fill:var(--dim);font-family:inherit}
+.yoy{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:15px}.yoy th,.yoy td{padding:9px 0 9px 8px;text-align:right;border-top:1px solid var(--line)}.yoy tbody th{text-align:left;font-weight:500;padding-left:0;color:var(--dim)}.yoy thead th,.yoy thead td{border:0;padding-top:0}
 /* year ring */
 .year{display:flex;gap:18px;align-items:center;margin-top:14px}
 .year svg{width:116px;height:116px;flex:none}.year b{font-size:19px;display:block}

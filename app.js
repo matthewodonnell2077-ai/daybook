@@ -30,9 +30,10 @@ function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('s
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 /* ---------- time: every entry keeps the zone it happened in ---------- */
+const FMT = {};
 function parts(d, tz) {
   const o = {};
-  for (const p of new Intl.DateTimeFormat('en-GB', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).formatToParts(d)) o[p.type] = p.value;
+  for (const p of (FMT[tz] ||= new Intl.DateTimeFormat('en-GB', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })).formatToParts(d)) o[p.type] = p.value;
   return o;
 }
 const wall = (iso, tz) => { const p = parts(new Date(iso), tz); return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`; };
@@ -125,14 +126,14 @@ function signIn(msg) {
 function render() {
   if (!S.user) return;
   const y = window.scrollY;
-  const page = S.tab === 'home' ? home() : S.tab === 'plan' ? planPage() : S.tab === 'history' ? history_() : settings();
+  const page = S.tab === 'home' ? home() : S.tab === 'plan' ? planPage() : S.tab === 'trends' ? trendsPage() : S.tab === 'history' ? history_() : settings();
   const tab = (id, name, d, ex) => h('button', { onclick: () => { S.tab = id; render(); scrollTo(0, 0); }, 'aria-current': S.tab === id ? 'page' : null }, svg(d, ex), name);
   app.replaceChildren(page, h('nav.tabs', { 'aria-label': 'Main' },
     tab('home', 'Today', 'M12 7v5l3 2', '<circle cx="12" cy="12" r="9"/>'),
     tab('plan', 'Plan', 'M4 9h16M8 3v4M16 3v4M9 14l2 2 4-4', '<rect x="4" y="5" width="16" height="16" rx="3"/>'),
     h('button.add', { onclick: () => openEntry() }, svg('M12 5v14M5 12h14'), 'Log'),
-    tab('history', 'History', 'M4 6h16M4 12h16M4 18h10'),
-    tab('settings', 'Settings', 'M4 8h10M18 8h2M4 16h2M10 16h10', '<circle cx="16" cy="8" r="2"/><circle cx="8" cy="16" r="2"/>')));
+    tab('trends', 'Trends', 'M4 17l5-6 4 3 7-8M15 6h5v5'),
+    tab('history', 'History', 'M4 6h16M4 12h16M4 18h10')));
   scrollTo(0, y);
 }
 
@@ -350,7 +351,7 @@ function item(e) {
 }
 function home() {
   const pre = S.set.presets || [];
-  return h('main.page', null, h('div.top', null, h('h1', null, new Intl.DateTimeFormat('en-AU', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date()))),
+  return h('main.page', null, h('div.top', null, h('h1', null, new Intl.DateTimeFormat('en-AU', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date())), h('button.gear', { 'aria-label': 'Settings', onclick: () => { S.tab = 'settings'; render(); scrollTo(0, 0); } }, svg('M4 8h10M18 8h2M4 16h2M10 16h10', '<circle cx="16" cy="8" r="2"/><circle cx="8" cy="16" r="2"/>'))),
     !S.entries.length && !S.timers.length ? h('p.card', null, 'You are signed in. Your history has not been attached to this account yet.') : null,
     S.open.map(openCard), endCard(), dueCards(), timerCard(), planCard(), yearCard(), syncCard(),
     pre.length ? [h('h2', null, 'Quick log'), h('div.presets', null, pre.map(p => h('button.preset', { onclick: () => openEntry(null, p) }, p.name)))] : null,
@@ -468,6 +469,97 @@ function fromAddress(text) {
   if (p) return { place_name: p.name, address: p.address, lat: p.lat ?? null, lng: p.lng ?? null };
   const seg = text.split(',').map(x => x.trim()), i = seg.findIndex(x => /^(\d|.*\/\d)/.test(x)), town = (seg[i + 1] || '').replace(/\s+(QLD|NSW|VIC|SA|WA|TAS|NT|ACT)?\s*\d{4}$/i, '').trim();
   return { place_name: town, address: text };
+}
+
+/* ---------- trends: rates only count days that were being logged, so gaps in the log do not look like quiet spells ---------- */
+const DAY = new Map(), dayOf = e => { const k = e.started_at + e.tz; if (!DAY.has(k)) DAY.set(k, wall(e.started_at, e.tz).slice(0, 10)); return DAY.get(k); }, sum = a => a.reduce((x, y) => x + y, 0), pct = (a, f) => a.length ? 100 * a.filter(f).length / a.length : null;
+const windows = () => S.set.logged || (S.entries.length ? [[dayOf(S.entries.at(-1)), null]] : []);
+const overlap = (a, b) => sum(windows().map(([x, y]) => Math.max(0, gap(a > x ? a : x, [b, y || today()].sort()[0]) + 1)));
+const isLogged = d => windows().some(([x, y]) => d >= x && d <= (y || today()));
+const between = (a, b) => S.entries.filter(e => { const d = dayOf(e); return d >= a && d <= b; });
+/* hours on the timer between two moments */
+const timerHours = (a, b) => sum(S.timers.map(t => Math.max(0, Math.min(b, t.ended_at ? +new Date(t.ended_at) : Date.now()) - Math.max(a, +new Date(t.started_at))))) / 36e5;
+const startOf = d => +new Date(fromWall(d + 'T00:00', TZ()));
+const avgMin = es => { const m = es.filter(e => e.minutes != null); return m.length ? sum(m.map(e => e.minutes)) / m.length : null; };
+const METRICS = () => [
+  ['Sessions', (es, d) => es.length / d * 7, v => `${v.toFixed(1)} a week`],
+  ['Average length', es => avgMin(es), v => `${Math.round(v)} min`],
+  ['Time together', (es, d) => sum(es.map(e => e.minutes || 0)) / 60 / d * 7, v => `${v.toFixed(1)}h a week`],
+  [`${label('them')} finished`, es => pct(es, e => e.count_b), v => `${Math.round(v)}% of sessions`, 1],
+  [`${label('me')} finished`, es => pct(es, e => e.count_a), v => `${Math.round(v)}% of sessions`, 1],
+  [`${label('them')} started it`, es => pct(es.filter(e => e.started_by), e => e.started_by === label('them')), v => `${Math.round(v)}% of sessions`, 1],
+  [label('list_f'), es => pct(es, e => e.list_f?.length), v => `${Math.round(v)}% of sessions`, 1],
+  [label('film'), (es, d) => es.filter(e => e.film_night).length / d * 30.4, v => `${v.toFixed(1)} a month`]];
+function trendRows() {
+  const t = today(), a = addDay(t, -89), b0 = addDay(t, -454), b1 = addDay(t, -90), now = between(a, t), was = between(b0, b1), dn = overlap(a, t), dw = overlap(b0, b1);
+  const rows = dn >= 60 && dw >= 60 && now.length >= 10 ? METRICS().map(([n, f, u, p]) => ({ n, u, p, x: f(now, dn), y: f(was, dw) })) : [];
+  if (S.timers.some(x => x.started_at < b1)) rows.push({ n: label('timer'), u: v => `${v.toFixed(v < 10 ? 1 : 0)}h a week`, x: timerHours(startOf(a), Date.now()) / 90 * 7, y: timerHours(startOf(b0), startOf(a)) / 365 * 7 });
+  for (const m of rows) { const d = m.x == null || m.y == null ? 0 : m.p ? (Math.abs(m.x - m.y) >= 5 ? m.x - m.y : 0) : m.y ? (Math.abs(m.x / m.y - 1) >= 0.1 ? m.x - m.y : 0) : m.x; m.dir = Math.sign(d); }
+  return rows.filter(m => m.x != null && m.y != null);
+}
+const arrow = d => { const s = svg(d > 0 ? 'M12 19V5M6 11l6-6 6 6' : d < 0 ? 'M12 5v14M6 13l6 6 6-6' : 'M5 12h14'); return h('span.arrow' + (d ? '.mv' : ''), null, s); };
+/* running totals through each year, one line a year */
+const CHARTS = () => ({ sessions: ['Sessions', e => 1], time: ['Hours together', e => (e.minutes || 0) / 60], them: [`${label('them')}: ${label('count')}`, e => e.count_b || 0], timer: [`${label('timer')} hours`, null] });
+const YCOL = y => ['#b98514', '#1fa08d', '#ff4f7b'][y % 3];
+const jan = y => `${y}-01-01`, yLen = y => gap(jan(y), jan(y + 1));
+function running(k, y) {
+  const t = today(), end = y === +t.slice(0, 4) ? gap(jan(y), t) : yLen(y) - 1, out = []; let c = 0;
+  if (k === 'timer') { const s = startOf(jan(y)); if (!S.timers.some(x => +new Date(x.started_at) < startOf(jan(y + 1)))) return []; for (let i = 0; i <= end; i++) { const a = s + i * 864e5; c += timerHours(a, a + 864e5); out.push(c); } return out; }
+  const by = {}, f = CHARTS()[k][1]; for (const e of S.entries) if (yearOf(e) === y) { const i = gap(jan(y), dayOf(e)); by[i] = (by[i] || 0) + f(e); }
+  let any = false; for (let i = 0; i <= end; i++) { const on = isLogged(addDay(jan(y), i)); if (on) { any = true; c += by[i] || 0; out.push(c); } else out.push(null); }
+  return any ? out : [];
+}
+/* where the year lands if things carry on as they have been */
+function project(k) {
+  const t = today(), y = +t.slice(0, 4), left = yLen(y) - 1 - gap(jan(y), t);
+  if (k === 'timer') { const from = startOf(addDay(t, -364)), done = timerHours(startOf(jan(y)), Date.now()), rate = timerHours(from, Date.now()) / 365; return { done, rate, left, end: done + rate * left }; }
+  const f = CHARTS()[k][1], per = (a, b) => { const d = overlap(a, b); return d >= 60 ? sum(between(a, b).map(f)) / d : null; }, rate = per(addDay(t, -89), t); if (rate == null) return null;
+  const all = []; for (let i = 0; i <= 275; i += 15) { const v = per(addDay(t, -89 - i), addDay(t, -i)); if (v != null) all.push(v); }
+  const done = sum(between(jan(y), t).map(f)); return { done, rate, left, end: done + rate * left, lo: done + Math.min(...all) * left, hi: done + Math.max(...all) * left };
+}
+function yearChart() {
+  const k = S.chart || 'sessions', y = +today().slice(0, 4), yrs = [y, y - 1, y - 2].map(x => [x, running(k, x)]).filter(x => x[1].length), p = project(k), g = k === 'sessions' ? S.set.goals?.[y]?.goal : null;
+  const W = 340, H = 190, L = 40, R = 8, T = 10, B = 22, hi = Math.max(1, g || 0, p ? p.end : 0, ...yrs.flatMap(x => x[1].filter(v => v != null))), raw = hi / 4, mag = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(m => m >= raw && (m >= 1)) || 1, top = Math.ceil(hi / step) * step;
+  const X = i => L + i / 365 * (W - L - R), Y = v => T + (1 - v / top) * (H - T - B), f1 = n => n.toFixed(1), fmt = v => v == null ? 'not logged' : Math.round(v).toLocaleString();
+  let o = ''; for (let v = 0; v <= top + 1e-6; v += step) o += `<path d="M${L} ${f1(Y(v))}H${W - R}" stroke="#2c3140" stroke-width="1"/><text x="${L - 6}" y="${f1(Y(v) + 4)}" text-anchor="end">${v.toLocaleString()}</text>`;
+  ['Jan', 'Apr', 'Jul', 'Oct'].forEach((m, i) => { o += `<text x="${f1(X([0, 90, 181, 273][i]))}" y="${H - 5}">${m}</text>`; });
+  if (g) o += `<path d="M${L} ${f1(Y(g))}H${W - R}" stroke="#a2a8b8" stroke-width="1"/><text x="${L + 4}" y="${f1(Y(g) - 5)}">Goal ${g}</text>`;
+  for (const [yr, a] of [...yrs].reverse()) { let d = '', on = false; a.forEach((v, i) => { if (v == null) { on = false; return; } d += `${on ? 'L' : 'M'}${f1(X(i))} ${f1(Y(v))}`; on = true; }); o += `<path d="${d}" fill="none" stroke="${YCOL(yr)}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`; }
+  const n = yrs[0]?.[0] === y ? yrs[0][1] : null;
+  if (n && p) o += `<path d="M${f1(X(n.length - 1))} ${f1(Y(n.at(-1)))}L${f1(X(yLen(y) - 1))} ${f1(Y(p.end))}" fill="none" stroke="${YCOL(y)}" stroke-width="2" stroke-dasharray="2 5" stroke-linecap="round"/><circle cx="${f1(X(n.length - 1))}" cy="${f1(Y(n.at(-1)))}" r="4.5" fill="${YCOL(y)}" stroke="#171a24" stroke-width="2"/>`;
+  const tpl = document.createElement('template'); tpl.innerHTML = `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" tabindex="0" aria-label="${CHARTS()[k][0].replace(/[<>"&]/g, '')} through the year, one line for each year. Use the arrow keys to move.">${o}<path class="hair" d="" stroke="#f4f5f8" stroke-width="1" opacity=".7"/></svg>`;
+  const el = tpl.content.firstChild, key = h('div.key'), hair = el.querySelector('.hair'); let at = gap(jan(y), today());
+  const read = (i, mark) => { at = Math.max(0, Math.min(364, i)); hair.setAttribute('d', mark ? `M${f1(X(at))} ${T}V${H - B}` : ''); key.replaceChildren(h('b', null, showDay(addDay(jan(y), at), { day: 'numeric', month: 'short' })), ...yrs.map(([yr, a]) => h('span', null, h('i', { style: `background:${YCOL(yr)}` }), `${yr} `, h('b', null, yr === y && at >= a.length ? (p ? `about ${fmt(p.done + p.rate * (at - a.length + 1))}` : '–') : fmt(a[at]))))); };
+  const move = ev => { const b = el.getBoundingClientRect(); read(Math.round(((ev.clientX - b.left) / b.width * W - L) / (W - L - R) * 365), true); };
+  el.addEventListener('pointerdown', move); el.addEventListener('pointermove', move); el.addEventListener('keydown', ev => { const d = { ArrowLeft: -7, ArrowRight: 7 }[ev.key]; if (d) { ev.preventDefault(); read(at + d, true); } });
+  read(at);
+  return h('section.card', null, key, el, h('div.dim.small', null, 'Touch the chart to compare a date. The dotted line is where this year is heading.'));
+}
+function yearTable() {
+  const t = today(), y = +t.slice(0, 4), first = Math.min(...S.entries.map(yearOf)), yrs = [y - 2, y - 1, y].filter(x => x >= first), col = yrs.map(x => { const a = jan(x), b = x === y ? t : `${x}-12-31`, es = between(a, b), d = overlap(a, b); return { x, a, b, es, d, early: d < 14 }; });
+  const tl = st => { const m = col.map(c => Math.max(0, ...streaks().filter(s => { const q = wall(new Date(s.a).toISOString(), TZ()).slice(0, 4); return +q === c.x; }).map(s => (s.b - s.a) / 864e5))); return m; }, st = tl();
+  const row = (n, f) => h('tr', null, h('th', { scope: 'row' }, n), col.map((c, i) => h('td', null, f(c, i)))), rate = f => c => c.early || !c.es.length ? '–' : f(c);
+  return h('div.card', null, h('table.yoy', null, h('thead', null, h('tr', null, h('td'), col.map(c => h('th', { scope: 'col' }, String(c.x))))), h('tbody', null,
+    row('Sessions', c => String(c.es.length)), row('A week', rate(c => (c.es.length / c.d * 7).toFixed(1))), row('Average length', rate(c => `${Math.round(avgMin(c.es))}m`)), row('Hours together', c => (sum(c.es.map(e => e.minutes || 0)) / 60).toFixed(1)),
+    row(`${label('them')}: ${label('count')}`, c => String(sum(c.es.map(e => e.count_b)))), row(`${label('me')}: ${label('count')}`, c => String(sum(c.es.map(e => e.count_a)))), row(`${label('them')} started it`, rate(c => `${Math.round(pct(c.es.filter(e => e.started_by), e => e.started_by === label('them')))}%`)), row(label('film'), c => String(c.es.filter(e => e.film_night).length)),
+    row(`${label('timer')} hours`, c => Math.round(timerHours(startOf(c.a), Math.min(Date.now(), startOf(jan(c.x + 1))))).toLocaleString()), row('Longest streak', (c, i) => st[i] ? `${st[i].toFixed(1)}d` : '–'), row('Days logged', c => String(c.d)))));
+}
+function headed() {
+  const t = today(), y = +t.slice(0, 4), s = project('sessions'), m = project('time'), l = project('timer'), g = S.set.goals?.[y] || {}, n = v => Math.round(v).toLocaleString(), when = goal => { if (!goal || !s || s.done >= goal || !s.rate) return null; const d = Math.ceil((goal - s.done) / s.rate); return d <= s.left ? showDay(addDay(t, d), { day: 'numeric', month: 'long' }) : null; };
+  const out = [], card = (big, small, more) => h('div.proj', null, h('b', null, big), h('span', null, small), more ? h('span.dim.small', null, more) : null);
+  if (s) { const a = when(g.goal), b = when(g.stretch); out.push(card(`About ${n(s.end)} sessions`, a ? `You would reach ${g.goal} around ${a}${b ? ` and ${g.stretch} around ${b}` : ''}.` : g.goal && s.done < g.goal ? `Short of the goal of ${g.goal}.` : '', `At ${(s.rate * 7).toFixed(1)} a week, your last 90 days. ${n(s.lo)} to ${n(s.hi)} going by your slowest and busiest 90 days of the past year.`)); }
+  if (m) out.push(card(`About ${n(m.end)} hours together`, '', 'From the last 90 days.'));
+  if (l && l.rate) out.push(card(`About ${n(l.end)} ${label('timer').toLowerCase()} hours`, '', 'From the last 12 months, because it comes in bursts.'));
+  const st = streaks(), run = st.find(x => x.open), rec = Math.max(0, ...st.filter(x => !x.open).map(x => x.b - x.a)); if (run && rec && Date.now() - run.a < rec) out.push(card(`New record streak on ${show(run.a + rec, TZ(), { weekday: 'long', day: 'numeric', month: 'long' })}`, 'If this one keeps going.', `That is when it passes ${(rec / 864e5).toFixed(1)} days.`));
+  return out;
+}
+function trendsPage() {
+  const rows = trendRows(), y = today().slice(0, 4), grp = (t, rs) => rs.length ? [h('h2', null, t), h('div.card.trs', null, rs.map(m => h('div.tr', null, arrow(m.dir), h('div', null, h('b', null, m.n), h('div', null, m.u(m.x)), h('div.dim.small', null, `was ${m.u(m.y)}`)))))] : null, pj = headed();
+  return h('main.page', null, h('div.top', null, h('h1', null, 'Trends')), h('p.dim', { style: 'margin-top:-6px' }, 'Your last 90 days against the year before them.'),
+    rows.length ? [grp('Changing', rows.filter(m => m.dir)), grp('Steady', rows.filter(m => !m.dir))] : h('p.card', null, 'Trends show once there are 60 logged days on each side.'),
+    pj.length ? [h('h2', null, `Where ${y} is heading`), h('div.card.trs', null, pj)] : null,
+    h('h2', null, 'Through the year'), h('div.chips', { style: 'margin-bottom:12px' }, Object.entries(CHARTS()).map(([k, [n]]) => h('button.chip', { type: 'button', 'aria-pressed': String((S.chart || 'sessions') === k), onclick: () => { S.chart = k; render(); } }, n))), yearChart(),
+    S.entries.length ? [h('h2', null, 'Year on year'), yearTable(), h('p.dim.small', null, `${S.set.loggedNote || ''} Weekly figures only count logged days. A dash means under two weeks so far.`.trim())] : null);
 }
 
 /* films come from the guide app: picking one brings its genres and stars along */

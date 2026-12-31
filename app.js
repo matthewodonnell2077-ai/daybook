@@ -258,23 +258,9 @@ function openBeat(p, b) {
     closeSheet(); render(); toast('Saved');
   });
 }
-function openStart() {
-  const cur = plan(), d = h('input', { type: 'date', id: 'sd', value: today(), max: today() }), err = h('p.err', { role: 'alert' });
-  sheet('New day 1', [h('label.f', null, h('span', null, 'First day'), d), h('p.dim.small', null, 'This closes the current cycle and carries the counts over. Then ask Claude to place the dates.'), err], async () => {
-    if (!d.value || d.value > today()) return void (err.textContent = 'Pick today or an earlier day.');
-    if (cur && gap(cur.start_on, d.value) < 15) return void (err.textContent = `That is too close to the last one, ${showDay(cur.start_on)}.`);
-    const waiting = (cur?.data.beats || []).filter(b => kind(b.kind).scored && !b.result);
-    if (waiting.length) return void (err.textContent = `Add a result first: ${waiting.map(b => `${kind(b.kind).label}, ${showDay(b.date)}`).join('; ')}.`);
-    const lens = S.plans.slice(0, 6).map((p, i, a) => i ? gap(p.start_on, a[i - 1].start_on) : gap(p.start_on, d.value)), len = Math.round(lens.reduce((a, b) => a + b, 0) / lens.length) || 28, n = cur && nextState(cur);
-    const base = S.set.plan?.levels || cur?.data.levels || [], levels = Array.from({ length: len }, (_, i) => base[i] ?? 1);
-    const { data, error } = await db.from('plans').insert({ start_on: d.value, data: { next: addDay(d.value, len), levels, beats: [], state: n ? { events: n.events, pool: n.pool } : undefined } }).select().single();
-    if (error) return void (err.textContent = 'Did not save. Check your connection and try again.');
-    S.plans.unshift(data); closeSheet(); render(); toast('Day 1 saved');
-  });
-}
 function planPage() {
   const p = plan(), top = h('div.top', null, h('h1', null, 'Plan'), p ? h('button.link', { onclick: () => openBeat(p) }, '+ Add') : null);
-  if (!p) return h('main.page', null, top, h('p.dim', null, 'No cycle started yet.'), h('button.btn.go', { onclick: openStart }, 'Add day 1'));
+  if (!p) return h('main.page', null, top, h('p.dim', null, 'No plan yet.'));
   const t = today(), n = gap(p.start_on, t), end = [lastDay(p), t].sort().at(-1), rows = [];
   for (let d = S.early || t > end ? p.start_on : t; d <= end; d = addDay(d, 1)) {
     const i = gap(p.start_on, d), lv = p.data.levels?.[i] || 0, bs = (p.data.beats || []).filter(b => b.date === d), q = p.data.quiet && d >= p.data.quiet[0] && d <= p.data.quiet[1];
@@ -289,7 +275,7 @@ function planPage() {
   /* how often things happened by part of the cycle, over finished cycles inside the log */
   const first = S.entries.at(-1) && nightOf(S.entries.at(-1)), groups = [[1, 6], [7, 12], [13, 21], [22, 99]].map(([a, b]) => ({ a, b, days: 0, n: 0, them: 0 }));
   past.filter(q => first && q.start_on >= S.set.plan?.since || false).forEach(q => { const stop = S.plans[S.plans.indexOf(q) - 1].start_on, len = gap(q.start_on, stop); for (const g of groups) g.days += Math.max(0, Math.min(g.b, len) - g.a + 1); S.entries.forEach(e => { const i = gap(q.start_on, nightOf(e)) + 1; if (i >= 1 && i <= len) { const g = groups.find(x => i >= x.a && i <= x.b); g.n++; if (e.started_by === label('them')) g.them++; } }); });
-  return h('main.page', null, top, h('section.card', null, h('b', null, `Day ${n + 1}`), h('div.dim', null, `Day 1 was ${showDay(p.start_on)}.${p.data.next ? ` Next one expected ${showDay(p.data.next)}.` : ''}`), h('button.btn', { style: 'margin-top:14px', onclick: openStart }, 'New day 1')),
+  return h('main.page', null, top, h('section.card', null, h('b', null, `Day ${n + 1}`), h('div.dim', null, `Day 1 was ${showDay(p.start_on)}.${p.data.next ? ` Next one expected ${showDay(p.data.next)}.` : ''}`)),
     dueCards(),
     h('div.top', { style: 'margin:24px 0 6px' }, h('h2', { style: 'margin:0' }, 'This cycle'), t > p.start_on ? h('button.link', { onclick: () => { S.early = !S.early; render(); } }, S.early ? 'Hide earlier' : 'Show earlier') : null), rows,
     ns ? [h('h2', null, 'Next cycle'), h('div.card', null, h('div', null, left ? 'If the rest land: ' : '', line(ns) || 'Nothing carried over'), ns.back ? h('div.dim', null, `${kind(ns.back).label} comes back from the pool.`) : null, ns.pool.length ? h('div.dim', null, `Pool: ${ns.pool.map(k => kind(k).label).join(', ')}`) : null)] : null,

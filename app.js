@@ -1,0 +1,385 @@
+/* Daybook: private log. All words shown for categories, people and goals come from the signed-in
+   person's own data. Keep personal labels out of this file: the repository is public. */
+'use strict';
+const URL_ = 'https://rwgprhluuakkdejfhsbv.supabase.co', KEY = 'sb_publishable_wrpKvCZPKIfewG65Ew5M6g_XDcg2cK-';
+const db = (window.__mock || window.supabase).createClient(URL_, KEY);
+const $ = s => document.querySelector(s), app = $('#app');
+const TZ = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+const store = { get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } }, set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
+
+const S = { user: null, entries: [], timers: [], set: {}, tab: 'home', sheet: null, limit: 40, q: '' };
+const LISTS = ['list_a', 'list_c', 'list_d', 'list_b', 'list_e'];
+const label = k => S.set.labels?.[k] || { timer: 'Timer', me: 'Me', them: 'Them', count: 'Count', list_a: 'What', list_b: 'More detail', list_c: 'Extras', list_d: 'Where', list_e: 'Finish', by: 'Started by', film: 'Film night', health: 'Daybook Health' }[k] || k;
+
+/* ---------- small helpers ---------- */
+function h(tag, props, ...kids) {
+  const [t, ...cls] = tag.split('.'), e = document.createElement(t || 'div');
+  if (cls.length) e.className = cls.join(' ');
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (k === 'value') e.value = v;
+    else e.setAttribute(k, v === true ? '' : v);
+  }
+  e.append(...kids.flat(Infinity).filter(x => x != null && x !== false).map(x => x.nodeType ? x : String(x)));
+  return e;
+}
+const svg = (d, extra = '') => { const t = document.createElement('template'); t.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/>${extra}</svg>`; return t.content.firstChild; };
+let toastT;
+function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 3200); }
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+
+/* ---------- time: every entry keeps the zone it happened in ---------- */
+function parts(d, tz) {
+  const o = {};
+  for (const p of new Intl.DateTimeFormat('en-GB', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).formatToParts(d)) o[p.type] = p.value;
+  return o;
+}
+const wall = (iso, tz) => { const p = parts(new Date(iso), tz); return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`; };
+function fromWall(local, tz) {
+  const want = Date.parse(local + ':00Z'); let t = want;
+  for (let i = 0; i < 3; i++) t += want - Date.parse(wall(new Date(t).toISOString(), tz) + ':00Z');
+  return new Date(t).toISOString();
+}
+const show = (iso, tz, o) => new Intl.DateTimeFormat('en-AU', { timeZone: tz, ...o }).format(new Date(iso));
+const yearOf = e => +parts(new Date(e.started_at), e.tz).year;
+function dur(ms) { const m = Math.max(0, Math.floor(ms / 6e4)); return { d: Math.floor(m / 1440), h: Math.floor(m % 1440 / 60), m: m % 60 }; }
+const durText = ms => { const x = dur(ms); return x.d ? `${x.d}d ${x.h}h` : x.h ? `${x.h}h ${x.m}m` : `${x.m}m`; };
+
+/* short breaks (under 6.5 h) do not end a streak */
+function streaks() {
+  const out = [], GAP = 6.5 * 36e5;
+  for (const t of [...S.timers].sort((a, b) => a.started_at < b.started_at ? -1 : 1)) {
+    const a = +new Date(t.started_at), b = t.ended_at ? +new Date(t.ended_at) : Date.now(), last = out.at(-1);
+    if (last && a - last.b < GAP) { last.b = Math.max(last.b, b); last.open = !t.ended_at; } else out.push({ a, b, open: !t.ended_at });
+  }
+  return out;
+}
+
+/* ---------- data ---------- */
+async function all(table) {
+  const rows = [];
+  for (let i = 0; ; i += 1000) {
+    const { data, error } = await db.from(table).select('*').order('started_at', { ascending: false }).range(i, i + 999);
+    if (error) throw error;
+    rows.push(...data);
+    if (data.length < 1000) return rows;
+  }
+}
+async function load() {
+  const [e, t, s] = await Promise.all([all('entries'), all('timers'), db.from('settings').select('data').maybeSingle()]);
+  if (s.error) throw s.error;
+  S.entries = e; S.timers = t; S.set = s.data?.data || {};
+}
+async function saveSettings() {
+  const { error } = await db.from('settings').upsert({ user_id: S.user.id, data: S.set });
+  if (error) toast('Settings did not save. Check your connection.');
+}
+/* options ordered by how often they are used, most used first */
+function options(k) {
+  const n = new Map();
+  for (const e of S.entries) for (const v of e[k] || []) n.set(v, (n.get(v) || 0) + (yearOf(e) >= new Date().getFullYear() - 1 ? 2 : 1));
+  for (const v of S.set.extra?.[k] || []) if (!n.has(v)) n.set(v, 0);
+  return [...n].sort((a, b) => b[1] - a[1]).map(x => x[0]);
+}
+
+/* ---------- sign in ---------- */
+function signIn(msg) {
+  const err = h('p.err', { role: 'alert' }, msg || ''), em = h('input', { type: 'email', id: 'email', autocomplete: 'username', required: true, value: store.get('em') || '' }), pw = h('input', { type: 'password', id: 'pw', autocomplete: 'current-password', required: true });
+  let busy = false;
+  const go = async create => {
+    if (busy) return;
+    if (!em.value || pw.value.length < (create ? 10 : 1)) { err.textContent = create ? 'Enter your email and a password of at least 10 characters.' : 'Enter your email and password.'; return; }
+    busy = true; err.textContent = '';
+    const c = { email: em.value.trim(), password: pw.value };
+    const { data, error } = create ? await db.auth.signUp(c) : await db.auth.signInWithPassword(c);
+    busy = false;
+    if (error) {
+      err.textContent = /not confirmed/i.test(error.message) ? 'Tap the link in the confirmation email first, then sign in.' : /invalid login/i.test(error.message) ? 'That email and password do not match.' : /database error|closed/i.test(error.message) ? 'This app already has its one account. Sign in instead.' : error.message;
+      return;
+    }
+    store.set('em', c.email);
+    if (create && !data.session) { err.textContent = 'Account made. Tap the link in the email (the page it opens may show an error, that is fine), then come back and sign in.'; return; }
+    start();
+  };
+  const f = h('form', { onsubmit: e => { e.preventDefault(); go(false); } },
+    h('label.f', null, h('span', null, 'Email'), em), h('label.f', null, h('span', null, 'Password'), pw), err,
+    h('button.btn.main', { type: 'submit', style: 'margin-top:20px' }, 'Sign in'),
+    h('button.link', { type: 'button', onclick: () => go(true), style: 'display:block;margin:10px auto' }, 'First time: create the account'));
+  app.replaceChildren(h('main.page', { style: 'padding-top:18vh' }, h('h1', null, 'Daybook'), f));
+}
+
+/* ---------- screens ---------- */
+function render() {
+  if (!S.user) return;
+  const y = window.scrollY;
+  const page = S.tab === 'home' ? home() : S.tab === 'history' ? history_() : settings();
+  const tab = (id, name, d, ex) => h('button', { onclick: () => { S.tab = id; render(); scrollTo(0, 0); }, 'aria-current': S.tab === id ? 'page' : null }, svg(d, ex), name);
+  app.replaceChildren(page, h('nav.tabs', { 'aria-label': 'Main' },
+    tab('home', 'Today', 'M12 7v5l3 2', '<circle cx="12" cy="12" r="9"/>'),
+    h('button.add', { onclick: () => openEntry() }, svg('M12 5v14M5 12h14'), 'Log'),
+    tab('history', 'History', 'M4 6h16M4 12h16M4 18h10'),
+    tab('settings', 'Settings', 'M4 8h10M18 8h2M4 16h2M10 16h10', '<circle cx="16" cy="8" r="2"/><circle cx="8" cy="16" r="2"/>')));
+  scrollTo(0, y);
+}
+
+function clockNode(ms) { const x = dur(ms); return h('div.clock', { id: 'clock' }, x.d ? [x.d, h('small', null, 'd')] : null, x.h, h('small', null, 'h'), x.m, h('small', null, 'm')); }
+function timerCard() {
+  const open = S.timers.find(t => !t.ended_at), st = streaks(), best = Math.max(0, ...st.map(s => s.b - s.a)), yr = new Date().getFullYear();
+  const hours = S.timers.filter(t => yearOf(t) === yr).reduce((n, t) => n + ((t.ended_at ? +new Date(t.ended_at) : Date.now()) - new Date(t.started_at)) / 36e5, 0);
+  if (!open) return h('section.card.timer', null,
+    h('div', null, h('b', null, label('timer')), h('div.dim', null, S.timers[0] ? `Last one ended ${show(S.timers[0].ended_at, S.timers[0].tz, { day: 'numeric', month: 'long', year: 'numeric' })}. ${Math.round(hours).toLocaleString()}h in ${yr}.` : 'Nothing recorded yet.')),
+    h('button.btn.go', { onclick: startTimer }, 'Start'),
+    h('button.link', { onclick: () => openTimer({}) }, 'Add a past one'));
+  const s = st.find(x => x.open) || { a: +new Date(open.started_at), b: Date.now() }, run = Date.now() - s.a;
+  const rec = Math.max(0, ...st.filter(x => !x.open).map(x => x.b - x.a));
+  return h('section.card.timer.on', null,
+    h('div', null, h('b', null, label('timer')), h('div.dim', null, `Since ${show(open.started_at, open.tz, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}`)),
+    clockNode(Date.now() - new Date(open.started_at)),
+    h('div', null, h('div.bar', null, h('i', { style: `width:${Math.min(100, 100 * run / (rec || run))}%` })),
+      h('div.dim.small', { style: 'margin-top:8px' }, run >= rec ? `Longest streak ever: ${(run / 864e5).toFixed(1)} days` : `Streak ${(run / 864e5).toFixed(1)} days. Record is ${(rec / 864e5).toFixed(1)}.`)),
+    h('div.row', null, h('button.btn', { onclick: () => openTimer(open) }, 'Edit'), h('button.btn.go', { onclick: () => stopTimer(open) }, 'Stop')));
+}
+async function startTimer(ev) {
+  ev.currentTarget.disabled = true;
+  const { data, error } = await db.from('timers').insert({ started_at: new Date().toISOString(), tz: TZ() }).select().single();
+  if (error) { toast('Could not start it. Check your connection.'); return render(); }
+  S.timers.unshift(data); render(); toast('Started');
+}
+async function stopTimer(t) {
+  const end = new Date().toISOString();
+  const { error } = await db.from('timers').update({ ended_at: end }).eq('id', t.id);
+  if (error) return toast('Could not stop it. Check your connection.');
+  t.ended_at = end; render(); toast(`Stopped at ${durText(new Date(end) - new Date(t.started_at))}`);
+}
+
+function yearCard() {
+  const yr = new Date().getFullYear(), n = S.entries.filter(e => yearOf(e) === yr).length, g = S.set.goals?.[yr] || {}, goal = g.goal, str = g.stretch;
+  const target = goal && n >= goal && str ? str : goal, k = target ? Math.min(1, n / target) : 0, C = 2 * Math.PI * 46;
+  const day = Math.floor((Date.UTC(yr, new Date().getMonth(), new Date().getDate()) - Date.UTC(yr, 0, 1)) / 864e5) + 1, pace = target ? target * day / 365 : 0;
+  const t = document.createElement('template');
+  t.innerHTML = `<svg viewBox="0 0 116 116" role="img" aria-label="${n}${target ? ' of ' + target : ''}"><circle cx="58" cy="58" r="46" fill="none" stroke="#3b1a28" stroke-width="15"/><circle cx="58" cy="58" r="46" fill="none" stroke="#ff4f7b" stroke-width="15" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - k)}" transform="rotate(-90 58 58)" ${k ? '' : 'opacity="0"'}/><text x="58" y="67" text-anchor="middle" fill="#f4f5f8" font-size="27" font-weight="700" font-family="-apple-system,sans-serif">${n}</text></svg>`;
+  return h('section.card.year', null, t.content.firstChild, h('div', null, h('b', null, target ? (n > target ? `${n} in ${yr}, goal was ${target}` : `${n} of ${target} in ${yr}`) : `${plural(n, 'entry').replace('entrys', 'entries')} in ${yr}`),
+    h('div.dim', null, !target ? 'No goal set for this year.' : n >= goal ? (str && n < str ? `Goal closed. Stretch is ${str}.` : 'Closed.') : n >= pace ? `${Math.max(0, Math.round(n - pace))} ahead of pace.` : `${Math.ceil(pace - n)} behind pace.`)));
+}
+function item(e) {
+  const where = e.place_name && e.place_name !== 'Home' ? e.place_name : null, unsent = !e.health_at;
+  return h('button.item', { onclick: () => openEntry(e) },
+    h('div.d', null, show(e.started_at, e.tz, { day: 'numeric' }), h('span', null, show(e.started_at, e.tz, { month: 'short' }))),
+    h('div.t', null, (e.list_a || []).join(', ') || 'Entry'),
+    h('div.m', null, [show(e.started_at, e.tz, { weekday: 'short', hour: 'numeric', minute: '2-digit' }), e.minutes != null && `${e.minutes} min`, where, e.film].filter(Boolean).join(' · '), unsent ? h('span.tag', null, ' · Not in Health') : null));
+}
+function home() {
+  const pre = S.set.presets || [];
+  return h('main.page', null, h('div.top', null, h('h1', null, new Intl.DateTimeFormat('en-AU', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date()))),
+    !S.entries.length && !S.timers.length ? h('p.card', null, 'You are signed in. Your history has not been attached to this account yet.') : null,
+    timerCard(), yearCard(),
+    pre.length ? [h('h2', null, 'Quick log'), h('div.presets', null, pre.map(p => h('button.preset', { onclick: () => openEntry(null, p) }, p.name)))] : null,
+    S.entries.length ? [h('h2', null, 'Latest'), S.entries.slice(0, 4).map(item)] : null);
+}
+function history_() {
+  const box = h('div'), q = h('input', { type: 'search', id: 'q', placeholder: 'Search anything, like a place or film', value: S.q, 'aria-label': 'Search history', oninput: e => { S.q = e.target.value; S.limit = 40; fill(); } });
+  const fill = () => {
+    const w = S.q.toLowerCase().split(/\s+/).filter(Boolean);
+    const rows = S.entries.filter(e => { if (!w.length) return true; const t = [...LISTS.flatMap(k => e[k] || []), e.place_name, e.address, e.film, e.notes, e.started_by, show(e.started_at, e.tz, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })].join(' ').toLowerCase(); return w.every(x => t.includes(x)); });
+    const out = [h('p.dim', null, `${rows.length} of ${S.entries.length}`)]; let last;
+    for (const e of rows.slice(0, S.limit)) { const m = show(e.started_at, e.tz, { month: 'long', year: 'numeric' }); if (m !== last) out.push(h('h2', null, last = m)); out.push(item(e)); }
+    if (rows.length > S.limit) out.push(h('button.btn', { style: 'margin-top:16px', onclick: () => { S.limit += 60; fill(); } }, 'Show more'));
+    box.replaceChildren(...out);
+  };
+  fill();
+  const tl = h('details', { style: 'margin-top:14px' }, h('summary.link', null, `${label('timer')}: ${S.timers.length} recorded`), S.timers.map(t => h('button.item', { onclick: () => openTimer(t) },
+    h('div.d', null, show(t.started_at, t.tz, { day: 'numeric' }), h('span', null, show(t.started_at, t.tz, { month: 'short' }))),
+    h('div.t', null, durText((t.ended_at ? new Date(t.ended_at) : new Date()) - new Date(t.started_at))), h('div.m', null, show(t.started_at, t.tz, { year: 'numeric', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' })))));
+  return h('main.page', null, h('div.top', null, h('h1', null, 'History')), q, tl, box);
+}
+function settings() {
+  const yr = new Date().getFullYear(), num = (y, k) => h('input', { type: 'number', inputmode: 'numeric', id: `${k}${y}`, value: S.set.goals?.[y]?.[k] ?? '', onchange: e => { ((S.set.goals ||= {})[y] ||= {})[k] = +e.target.value || null; saveSettings(); } });
+  const years = [...new Set([yr, new Date().getMonth() === 11 ? yr + 1 : yr])], face = store.get('face');
+  return h('main.page', null, h('div.top', null, h('h1', null, 'Settings')),
+    years.map(y => [h('h2', null, `${y} goal`), h('div.row', null, h('label', null, h('span.lab', null, 'Goal'), num(y, 'goal')), h('label', null, h('span.lab', null, 'Stretch'), num(y, 'stretch')))]),
+    h('h2', null, 'Privacy'),
+    window.PublicKeyCredential ? h('button.sw', { style: 'margin-top:0', 'aria-pressed': String(!!face), onclick: () => face ? (store.set('face', null), render()) : faceOn() }, 'Ask for Face ID when opened', h('i')) : null,
+    h('p.dim.small', null, 'The screen is always covered when you switch apps.'),
+    h('h2', null, 'Quick log buttons'),
+    (S.set.presets || []).map((p, i) => h('div.top', { style: 'margin:0' }, p.name, h('button.link', { onclick: () => { const x = S.set.presets.splice(i, 1); saveSettings(); render(); toast(`Removed ${x[0].name}`); } }, 'Remove'))),
+    h('p.dim.small', null, 'To add one, log something and tap "Save as a quick button" before saving.'),
+    h('h2', null, 'Saved places'),
+    (S.set.places || []).map((p, i) => h('div.top', { style: 'margin:0;gap:12px' }, h('div', null, p.name, h('div.dim.small', null, p.address || '', p.lat == null ? ' (spot not learned yet)' : '')), h('button.link', { onclick: () => { S.set.places.splice(i, 1); saveSettings(); render(); } }, 'Remove'))),
+    h('h2', null, 'Your data'),
+    h('button.btn', { onclick: exportAll }, 'Export everything'),
+    h('button.btn.bad', { style: 'margin-top:10px', onclick: async () => { await db.auth.signOut(); store.set('face', null); store.set('draft', null); Object.assign(S, { user: null, entries: [], timers: [], set: {}, tab: 'home' }); signIn(); } }, 'Sign out'));
+}
+async function exportAll() {
+  const f = new File([JSON.stringify({ exported: new Date().toISOString(), entries: S.entries, timers: S.timers, settings: S.set }, null, 1)], 'daybook-export.json', { type: 'application/json' });
+  if (navigator.canShare?.({ files: [f] })) { try { await navigator.share({ files: [f] }); } catch {} return; }
+  const a = h('a', { href: URL.createObjectURL(f), download: f.name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5e3);
+}
+
+/* ---------- sheets ---------- */
+function sheet(title, body, onsave, close = closeSheet) {
+  S.sheet?.remove();
+  const save = h('button.btn.main', { onclick: async () => { save.disabled = true; try { await onsave(); } finally { save.disabled = false; } } }, 'Save');
+  S.sheet = h('div.sheet', { role: 'dialog', 'aria-modal': 'true', 'aria-label': title }, h('div.page', null, h('div.top', null, h('h1', null, title), h('button.link', { onclick: close }, 'Cancel')), body), h('div.save', null, save));
+  document.body.append(S.sheet); document.body.style.overflow = 'hidden';
+}
+function closeSheet() { S.sheet?.remove(); S.sheet = null; document.body.style.overflow = ''; }
+/* two taps to delete, so nothing goes by accident */
+const del = (fn) => { let armed; const b = h('button.btn.bad', { style: 'margin-top:28px', onclick: () => { if (armed) return fn(); armed = true; b.textContent = 'Tap again to delete for good'; setTimeout(() => { armed = false; b.textContent = 'Delete'; }, 4e3); } }, 'Delete'); return b; };
+
+function openTimer(t) {
+  const tz = t.tz || TZ(), a = h('input', { type: 'datetime-local', id: 'ta', value: t.started_at ? wall(t.started_at, tz) : '' }), b = h('input', { type: 'datetime-local', id: 'tb', value: t.ended_at ? wall(t.ended_at, tz) : '' }), nt = h('textarea', { id: 'tn' }), err = h('p.err', { role: 'alert' });
+  nt.value = t.notes || '';
+  sheet(t.id ? `Edit ${label('timer').toLowerCase()}` : 'Add a past one', [h('label.f', null, h('span', null, 'Started'), a), h('label.f', null, h('span', null, t.id && !t.ended_at ? 'Ended (leave empty if still going)' : 'Ended'), b), h('label.f', null, h('span', null, 'Notes'), nt), err,
+    t.id ? del(async () => { const { error } = await db.from('timers').delete().eq('id', t.id); if (error) return toast('Could not delete it.'); S.timers = S.timers.filter(x => x.id !== t.id); closeSheet(); render(); }) : null],
+  async () => {
+    if (!a.value) return void (err.textContent = 'Add a start time.');
+    if (!b.value && (!t.id || t.ended_at)) return void (err.textContent = 'Add an end time.');
+    const row = { started_at: fromWall(a.value, tz), ended_at: b.value ? fromWall(b.value, tz) : null, tz, notes: nt.value.trim() || null };
+    if (row.ended_at && row.ended_at <= row.started_at) return void (err.textContent = 'The end has to be after the start.');
+    const end = row.ended_at || '9999';
+    if (S.timers.some(x => x.id !== t.id && x.started_at && new Date(x.started_at) < new Date(end === '9999' ? 8e15 : end) && new Date(x.ended_at || 8e15) > new Date(row.started_at))) return void (err.textContent = 'That overlaps another one.');
+    if (t.id) row.hours_logged = null;
+    const q = t.id ? db.from('timers').update(row).eq('id', t.id) : db.from('timers').insert(row);
+    const { data, error } = await q.select().single();
+    if (error) return void (err.textContent = 'Did not save. Check your connection and try again.');
+    S.timers = [data, ...S.timers.filter(x => x.id !== data.id)].sort((x, y) => x.started_at < y.started_at ? 1 : -1);
+    closeSheet(); render(); toast('Saved');
+  });
+}
+
+/* ---------- location ---------- */
+const metres = (a, b) => { const r = Math.PI / 180, x = (b.lng - a.lng) * r * Math.cos((a.lat + b.lat) / 2 * r), y = (b.lat - a.lat) * r; return Math.hypot(x, y) * 6371e3; };
+function here() { return new Promise((ok, no) => navigator.geolocation ? navigator.geolocation.getCurrentPosition(p => ok({ lat: +p.coords.latitude.toFixed(6), lng: +p.coords.longitude.toFixed(6), acc: p.coords.accuracy }), no, { enableHighAccuracy: true, timeout: 12e3, maximumAge: 6e4 }) : no(new Error('none'))); }
+async function whereAmI() {
+  const p = await here();
+  const near = (S.set.places || []).filter(x => x.lat != null).map(x => ({ x, d: metres(p, x) })).filter(o => o.d < Math.max(120, Math.min(300, p.acc))).sort((a, b) => a.d - b.d)[0];
+  if (near) return { place_name: near.x.name, address: near.x.address, lat: p.lat, lng: p.lng };   // known spot: nothing is sent anywhere
+  try {
+    const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&addressdetails=1&accept-language=en&lat=${p.lat}&lon=${p.lng}`, { referrerPolicy: 'origin' });
+    const a = (await r.json()).address || {}, town = a.city || a.town || a.suburb || a.village || a.county || '';
+    const street = [a.house_number, a.road].filter(Boolean).join(' ');
+    return { place_name: town, address: [street, a.suburb && a.suburb !== town ? a.suburb : null, town, [a.state, a.postcode].filter(Boolean).join(' '), a.country].filter(Boolean).join(', '), lat: p.lat, lng: p.lng };
+  } catch { return { place_name: '', address: '', lat: p.lat, lng: p.lng }; }
+}
+
+/* ---------- log or edit an entry ---------- */
+function openEntry(e, preset, draft) {
+  const isNew = !e, tz = e?.tz || draft?.tz || TZ();
+  const v = draft ? { ...draft } : e ? structuredClone(e) : { list_a: [], list_b: [], list_c: [], list_d: [], list_e: [], count_a: 0, count_b: 0, minutes: null, started_by: null, film_night: false, film: '', notes: '', place_name: '', address: '', lat: null, lng: null };
+  if (preset) { const { name, ...p } = structuredClone(preset); Object.assign(v, p); }
+  v.tz = tz;
+  if (isNew && !draft) v.start = wall(new Date(Date.now() - (v.minutes || 0) * 6e4).toISOString(), tz); else if (!isNew) v.start = wall(e.started_at, tz);
+  let touchedStart = !!draft || !isNew;
+  const keep = () => { if (isNew) store.set('draft', v); };
+  const err = h('p.err', { role: 'alert' });
+
+  const start_ = h('input', { type: 'datetime-local', id: 'start', value: v.start, oninput: x => { v.start = x.target.value; touchedStart = true; keep(); } });
+  const mins = h('input', { type: 'number', id: 'mins', inputmode: 'numeric', min: 0, max: 1440, placeholder: 'Minutes', value: v.minutes ?? '', oninput: x => { v.minutes = x.target.value === '' ? null : Math.max(0, Math.round(+x.target.value)); if (!touchedStart) start_.value = v.start = wall(new Date(Date.now() - (v.minutes || 0) * 6e4).toISOString(), tz); keep(); } });
+  const seg = (k, opts) => { const w = h('div.seg', { role: 'group' }), draw = () => w.replaceChildren(...opts.map(([val, t]) => h('button', { type: 'button', 'aria-pressed': String(v[k] === val), onclick: () => { v[k] = v[k] === val ? null : val; keep(); draw(); } }, t))); draw(); return w; };
+  const step = (k, name) => { const n = h('b', { 'aria-live': 'polite' }, v[k]), set = d => { v[k] = Math.max(0, Math.min(50, v[k] + d)); n.textContent = v[k]; keep(); }; return h('div', null, h('span.lab', null, name), h('div.step', null, h('button', { type: 'button', 'aria-label': `Less, ${name}`, onclick: () => set(-1) }, '−'), n, h('button', { type: 'button', 'aria-label': `More, ${name}`, onclick: () => set(1) }, '+'))); };
+  const chips = (k, first) => {
+    const wrap = h('div.chips'); let open = false;
+    const draw = () => {
+      const o = options(k), on = (v[k] ||= []), list = open ? [...new Set([...on, ...o])] : [...new Set([...on, ...o.slice(0, first)])].sort((a, b) => o.indexOf(a) - o.indexOf(b));
+      wrap.replaceChildren(...list.map(x => h('button.chip', { type: 'button', 'aria-pressed': String(on.includes(x)), onclick: () => { v[k] = on.includes(x) ? on.filter(y => y !== x) : [...on, x]; keep(); draw(); } }, x)),
+        ...(o.length > first ? [h('button.chip.new', { type: 'button', onclick: () => { open = !open; draw(); } }, open ? 'Show fewer' : `All ${o.length}`)] : []),
+        h('button.chip.new', { type: 'button', onclick: ev => { const i = h('input', { type: 'text', 'aria-label': 'New option', placeholder: 'Type it, then return', enterkeyhint: 'done', onkeydown: y => { if (y.key === 'Enter') { y.preventDefault(); i.blur(); } }, onblur: () => { const t = i.value.trim(); if (t) { const same = o.find(z => z.toLowerCase() === t.toLowerCase()) || t; if (!o.includes(same)) { ((S.set.extra ||= {})[k] ||= []).push(same); saveSettings(); } if (!v[k].includes(same)) v[k] = [...v[k], same]; keep(); } draw(); } }); ev.currentTarget.replaceWith(i); i.focus(); } }, '+ New'));
+    };
+    draw(); return h('div.f', null, h('span', null, label(k)), wrap);
+  };
+  /* film night */
+  const filmBox = h('div', { hidden: !v.film_night }, h('label.f', null, h('span', null, 'Film'), h('input', { type: 'text', id: 'film', value: v.film || '', oninput: x => { v.film = x.target.value; keep(); } })));
+  const filmSw = h('button.sw', { type: 'button', 'aria-pressed': String(!!v.film_night), onclick: () => { v.film_night = !v.film_night; filmSw.setAttribute('aria-pressed', String(v.film_night)); filmBox.hidden = !v.film_night; keep(); } }, label('film'), h('i'));
+  /* place */
+  const pn = h('input', { type: 'text', id: 'pn', placeholder: 'Name', value: v.place_name || '', oninput: x => { v.place_name = x.target.value; keep(); } }), pa = h('input', { type: 'text', id: 'pa', placeholder: 'Address', value: v.address || '', style: 'margin-top:8px', oninput: x => { v.address = x.target.value; keep(); } }), note = h('p.dim.small', { style: 'margin:8px 0' });
+  const setPlace = p => { Object.assign(v, p); pn.value = v.place_name || ''; pa.value = v.address || ''; keep(); };
+  const locate = async () => { note.textContent = 'Finding where you are…'; try { const p = await whereAmI(); if (!S.sheet?.contains(note)) return; setPlace(p); note.textContent = 'Filled in from where you are now.'; } catch (x) { note.textContent = x.code === 1 ? 'Location is off for this app. Pick a place or type it.' : 'Could not find where you are. Pick a place or type it.'; } };
+  const placeBox = h('div.f', null, h('span', null, 'Location'), h('div.chips', { style: 'margin-bottom:10px' }, (S.set.places || []).map(p => h('button.chip', { type: 'button', onclick: () => { setPlace({ place_name: p.name, address: p.address || '', lat: p.lat ?? null, lng: p.lng ?? null }); note.textContent = ''; } }, p.name)), h('button.chip.new', { type: 'button', onclick: locate }, 'Where I am')), pn, pa, note);
+  const notes = h('textarea', { id: 'notes', oninput: x => { v.notes = x.target.value; keep(); } }); notes.value = v.notes || '';
+
+  const asPreset = h('button.link', { type: 'button', onclick: () => { const i = h('input', { type: 'text', id: 'pname', placeholder: 'Name this button, then return', enterkeyhint: 'done', onkeydown: x => { if (x.key === 'Enter') { x.preventDefault(); const name = i.value.trim(); if (!name) return; (S.set.presets ||= []).push({ name, minutes: v.minutes, list_a: v.list_a, list_b: v.list_b, list_c: v.list_c, list_d: v.list_d, film_night: v.film_night }); saveSettings(); i.replaceWith(h('p.dim', null, `Added "${name}".`)); } } }); asPreset.replaceWith(i); i.focus(); } }, 'Save as a quick button');
+
+  sheet(isNew ? preset?.name || 'Log' : show(e.started_at, tz, { day: 'numeric', month: 'long', year: 'numeric' }), [
+    h('div.row', null, h('label.f', { style: 'flex:2.3;margin-top:0' }, h('span', null, 'Started'), start_), h('label.f', { style: 'margin-top:0' }, h('span', null, 'Length'), mins)),
+    tz !== TZ() ? h('p.dim.small', null, `Times are for ${tz.split('/')[1].replace('_', ' ')}.`) : null,
+    chips('list_a', 8),
+    h('div.f', null, h('span', null, label('by')), seg('started_by', [[label('them'), label('them')], [label('me'), label('me')]])),
+    h('div.row.f', null, step('count_b', `${label('them')}: ${label('count')}`), step('count_a', `${label('me')}: ${label('count')}`)),
+    chips('list_c', 6), filmSw, filmBox, chips('list_d', 5), chips('list_b', 8), chips('list_e', 5), placeBox,
+    h('label.f', null, h('span', null, 'Notes'), notes), err, asPreset,
+    isNew ? null : [healthLink(e), del(async () => { const { error } = await db.from('entries').delete().eq('id', e.id); if (error) return toast('Could not delete it.'); S.entries = S.entries.filter(x => x.id !== e.id); closeSheet(); render(); toast('Deleted'); })]
+  ], async () => {
+    if (!v.start) return void (err.textContent = 'Add a start time.');
+    if (!v.list_a.length) return void (err.textContent = `Pick at least one under "${label('list_a')}".`);
+    const at = fromWall(v.start, tz);
+    if (new Date(at) > Date.now() + 6e4) return void (err.textContent = 'That start time is in the future.');
+    const uniq = k => [...new Set(v[k] || [])];
+    const row = { started_at: at, tz, minutes: v.minutes, started_by: v.started_by, count_a: v.count_a, count_b: v.count_b, list_a: uniq('list_a'), list_b: uniq('list_b'), list_c: uniq('list_c'), list_d: uniq('list_d'), list_e: uniq('list_e'), film_night: !!v.film_night, film: v.film_night && v.film?.trim() || null, notes: v.notes?.trim() || null, place_name: v.place_name?.trim() || null, address: v.address?.trim() || null, lat: v.lat ?? null, lng: v.lng ?? null };
+    const { data, error } = isNew ? await db.from('entries').insert(row).select().single() : await db.from('entries').update(row).eq('id', e.id).select().single();
+    if (error) return void (err.textContent = 'Did not save. Nothing is lost: check your connection and tap Save again.');
+    S.entries = [data, ...S.entries.filter(x => x.id !== data.id)].sort((a, b) => a.started_at < b.started_at ? 1 : -1);
+    if (isNew) store.set('draft', null);
+    learnPlace(row);
+    render(); isNew ? done(data) : (closeSheet(), toast('Saved'));
+  }, () => { if (isNew) store.set('draft', null); closeSheet(); });
+  if (isNew && !v.place_name) locate();
+}
+/* remember a named spot the first time it is used with a location */
+function learnPlace(r) {
+  if (!r.place_name) return;
+  const ps = (S.set.places ||= []), p = ps.find(x => x.name.toLowerCase() === r.place_name.toLowerCase());
+  if (p) { if (p.lat != null || r.lat == null) return; p.lat = r.lat; p.lng = r.lng; if (!p.address) p.address = r.address; }
+  else ps.push({ name: r.place_name, address: r.address, lat: r.lat, lng: r.lng });
+  saveSettings();
+}
+
+/* ---------- Apple Health, through a Shortcut on the phone ---------- */
+function healthLink(e) {
+  const when = wall(e.started_at, TZ()).replace('T', ' ');
+  return h('a.btn' + (e.health_at ? '' : '.go'), { style: 'margin-top:20px', href: `shortcuts://run-shortcut?name=${encodeURIComponent(label('health'))}&input=text&text=${encodeURIComponent(when)}`, onclick: async () => {
+    const at = new Date().toISOString(), { error } = await db.from('entries').update({ health_at: at }).eq('id', e.id);
+    if (!error) { const x = S.entries.find(y => y.id === e.id); if (x) x.health_at = at; }
+    closeSheet(); render();
+  } }, e.health_at ? 'Send to Health again' : 'Add to Apple Health');
+}
+function done(e) {
+  sheet('Saved', [h('p', null, `${e.list_a.join(', ')}${e.minutes != null ? `, ${e.minutes} min` : ''}`), healthLink(e), h('button.btn', { style: 'margin-top:10px', onclick: closeSheet }, 'Done')], () => {});
+  S.sheet.querySelector('.save').remove(); S.sheet.querySelector('.top .link').remove();
+}
+
+/* ---------- cover and Face ID ---------- */
+const cover = $('#cover'); let locked = false;
+const b64 = b => btoa(String.fromCharCode(...new Uint8Array(b))), un64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+async function faceOn() {
+  try {
+    const c = await navigator.credentials.create({ publicKey: { challenge: crypto.getRandomValues(new Uint8Array(32)), rp: { name: 'Daybook' }, user: { id: crypto.getRandomValues(new Uint8Array(16)), name: 'Daybook', displayName: 'Daybook' }, pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }], authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required' }, timeout: 6e4 } });
+    store.set('face', b64(c.rawId)); render(); toast('Face ID is on');
+  } catch { toast('Face ID was not set up.'); }
+}
+async function unlock() {
+  try { await navigator.credentials.get({ publicKey: { challenge: crypto.getRandomValues(new Uint8Array(32)), allowCredentials: [{ type: 'public-key', id: un64(store.get('face')) }], userVerification: 'required', timeout: 6e4 } }); locked = false; cover.hidden = true; } catch {}
+}
+function lock() { if (S.user && store.get('face')) { locked = true; $('#unlock').hidden = $('#unlockOut').hidden = false; } cover.hidden = false; }
+$('#unlock').onclick = unlock;
+$('#unlockOut').onclick = async () => { await db.auth.signOut(); store.set('face', null); location.reload(); };
+let away = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { away = Date.now(); cover.hidden = false; $('#unlock').hidden = $('#unlockOut').hidden = true; }
+  else if (locked || (store.get('face') && Date.now() - away > 6e4)) { lock(); unlock(); }
+  else { cover.hidden = true; if (S.user && !S.sheet && Date.now() - away > 3e5) load().then(render).catch(() => {}); }
+});
+setInterval(() => { const o = S.timers.find(t => !t.ended_at), c = $('#clock'); if (o && c && !document.hidden) c.replaceWith(clockNode(Date.now() - new Date(o.started_at))); }, 15e3);
+
+/* ---------- start ---------- */
+async function start() {
+  const { data } = await db.auth.getSession();
+  if (!data.session) return signIn();
+  S.user = data.session.user;
+  if (store.get('face')) { lock(); }
+  app.replaceChildren(h('main.page', { style: 'padding-top:40vh;text-align:center' }, h('p.dim', null, 'Loading…')));
+  try { await load(); } catch { app.replaceChildren(h('main.page', { style: 'padding-top:35vh;text-align:center' }, h('p', null, 'Could not load. Check your connection.'), h('button.btn', { onclick: start }, 'Try again'))); return; }
+  render();
+  const d = store.get('draft'); if (d?.start) { openEntry(null, null, d); toast('Picked up where you left off'); }
+}
+start();

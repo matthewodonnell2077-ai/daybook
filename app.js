@@ -8,8 +8,8 @@ const TZ = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 const store = { get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } }, set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
 
 const S = { user: null, entries: [], open: [], timers: [], plans: [], films: [], early: false, key: null, links: null, set: {}, tab: 'home', sheet: null, limit: 40, q: '' };
-const LISTS = ['list_a', 'list_c', 'list_d', 'list_b', 'list_e'];
-const label = k => S.set.labels?.[k] || { timer: 'Timer', me: 'Me', them: 'Them', count: 'Count', list_a: 'What', list_b: 'More detail', list_c: 'Extras', list_d: 'Where', list_e: 'Finish', by: 'Started by', film: 'Film night', health: 'Daybook Health' }[k] || k;
+const LISTS = ['list_a', 'list_c', 'list_d', 'list_b', 'list_e', 'list_f', 'list_g'];
+const label = k => S.set.labels?.[k] || { timer: 'Timer', me: 'Me', them: 'Them', count: 'Count', list_a: 'What', list_b: 'More detail', list_c: 'Extras', list_d: 'Where', list_e: 'Finish', list_f: 'Watched', list_g: 'Tags', by: 'Started by', film: 'Film night', health: 'Daybook Health' }[k] || k;
 
 /* ---------- small helpers ---------- */
 function h(tag, props, ...kids) {
@@ -87,7 +87,8 @@ function options(k) {
   const n = new Map();
   for (const e of S.entries) for (const v of e[k] || []) n.set(v, (n.get(v) || 0) + (yearOf(e) >= new Date().getFullYear() - 1 ? 2 : 1));
   for (const v of S.set.extra?.[k] || []) if (!n.has(v)) n.set(v, 0);
-  return [...n].sort((a, b) => b[1] - a[1]).map(x => x[0]);
+  const hide = S.set.hide?.[k] || [];
+  return [...n].filter(x => !hide.includes(x[0])).sort((a, b) => b[1] - a[1]).map(x => x[0]);
 }
 
 /* ---------- sign in ---------- */
@@ -323,7 +324,7 @@ function history_() {
   const tl = h('details', { style: 'margin-top:14px' }, h('summary.link', null, `${label('timer')}: ${S.timers.length} recorded`), S.timers.map(t => h('button.item', { onclick: () => openTimer(t) },
     h('div.d', null, show(t.started_at, t.tz, { day: 'numeric' }), h('span', null, show(t.started_at, t.tz, { month: 'short' }))),
     h('div.t', null, durText((t.ended_at ? new Date(t.ended_at) : new Date()) - new Date(t.started_at))), h('div.m', null, show(t.started_at, t.tz, { year: 'numeric', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' })))));
-  return h('main.page', null, h('div.top', null, h('h1', null, 'History')), q, tl, filmStats(), box);
+  return h('main.page', null, h('div.top', null, h('h1', null, 'History')), q, tl, filmStats(), seenStats(), box);
 }
 function settings() {
   const yr = new Date().getFullYear(), num = (y, k) => h('input', { type: 'number', inputmode: 'numeric', id: `${k}${y}`, value: S.set.goals?.[y]?.[k] ?? '', onchange: e => { ((S.set.goals ||= {})[y] ||= {})[k] = +e.target.value || null; saveSettings(); } });
@@ -434,6 +435,16 @@ function filmPicker(v, keep) {
   };
   draw(); return h('div.f', null, h('label', null, h('span.lab', null, 'Film'), i), box);
 }
+/* what was watched, and how those sessions went */
+function seenStats() {
+  const n = S.entries.filter(e => e.list_f?.length); if (!n.length) return null;
+  const rows = (k, min) => { const m = new Map(), hide = S.set.hide?.[k] || []; for (const e of n) for (const x of e[k] || []) if (!hide.includes(x)) m.set(x, [...(m.get(x) || []), e]); return [...m].filter(x => x[1].length >= min).sort((a, b) => b[1].length - a[1].length); };
+  const line = es => { const m = es.map(e => e.minutes).filter(x => x != null); return `${es.length}×${m.length ? `, ${Math.round(m.reduce((a, b) => a + b, 0) / m.length)} min average` : ''}, ${label('them')} ${Math.round(100 * es.filter(e => e.count_b).length / es.length)}%`; };
+  const table = (t, rs) => rs.length ? [t ? h('h2', null, t) : null, rs.map(([x, es]) => h('div.past.wide', null, h('b', null, x), h('span.dim', null, line(es))))] : null;
+  const rest = S.entries.filter(e => !e.list_f?.length && yearOf(e) >= yearOf(n.at(-1)));
+  return h('details', null, h('summary.link', null, `${label('list_f')}: ${n.length} recorded`), table('', [['With', n], ['Without', rest]].filter(x => x[1].length)), table('Kinds', rows('list_f', 1)), table(label('list_g'), rows('list_g', 2)),
+    h('p.dim.small', null, `The last figure is how often ${label('them')} had at least one under ${label('count')}. Tags show once they come up twice.`));
+}
 /* what the film nights add up to */
 function filmStats() {
   const n = S.entries.filter(e => e.film_night); if (!n.length) return null;
@@ -448,8 +459,8 @@ function filmStats() {
 /* ---------- log or edit an entry ---------- */
 function openEntry(e, preset, draft) {
   const isNew = !e, tz = e?.tz || draft?.tz || TZ();
-  const v = draft ? { ...draft } : e ? structuredClone(e) : { list_a: [], list_b: [], list_c: [], list_d: [], list_e: [], count_a: 0, count_b: 0, minutes: null, started_by: null, film_night: false, film: '', notes: '', place_name: '', address: '', lat: null, lng: null };
-  if (preset) { const { name, ...p } = structuredClone(preset); Object.assign(v, p); }
+  const v = draft ? { ...draft } : e ? structuredClone(e) : { list_a: [], list_b: [], list_c: [], list_d: [], list_e: [], list_f: [], list_g: [], count_a: 0, count_b: 0, minutes: null, started_by: null, film_night: false, film: '', notes: '', place_name: '', address: '', lat: null, lng: null };
+  if (preset) { const { name, ...p } = structuredClone(preset); Object.assign(v, p); if (v.film_night && S.set.filmTag && !v.list_f.includes(S.set.filmTag)) v.list_f = [...v.list_f, S.set.filmTag]; }
   v.tz = tz;
   if (isNew && !draft) v.start = wall(new Date(Date.now() - (v.minutes || 0) * 6e4).toISOString(), tz); else if (!isNew) v.start = wall(e.started_at, tz);
   let touchedStart = !!draft || !isNew;
@@ -472,7 +483,8 @@ function openEntry(e, preset, draft) {
   };
   /* film night */
   const filmBox = h('div', { hidden: !v.film_night }, filmPicker(v, keep));
-  const filmSw = h('button.sw', { type: 'button', 'aria-pressed': String(!!v.film_night), onclick: () => { v.film_night = !v.film_night; filmSw.setAttribute('aria-pressed', String(v.film_night)); filmBox.hidden = !v.film_night; keep(); } }, label('film'), h('i'));
+  let seen_ = chips('list_f', 6);
+  const filmSw = h('button.sw', { type: 'button', 'aria-pressed': String(!!v.film_night), onclick: () => { v.film_night = !v.film_night; const ft = S.set.filmTag; if (ft && v.film_night && !(v.list_f ||= []).includes(ft)) { v.list_f = [...v.list_f, ft]; seen_.replaceWith(seen_ = chips('list_f', 6)); } filmSw.setAttribute('aria-pressed', String(v.film_night)); filmBox.hidden = !v.film_night; keep(); } }, label('film'), h('i'));
   /* place */
   const pn = h('input', { type: 'text', id: 'pn', placeholder: 'Name', value: v.place_name || '', oninput: x => { v.place_name = x.target.value; keep(); } }), pa = h('input', { type: 'text', id: 'pa', placeholder: 'Address', value: v.address || '', style: 'margin-top:8px', oninput: x => { v.address = x.target.value; keep(); } }), note = h('p.dim.small', { style: 'margin:8px 0' });
   const setPlace = p => { Object.assign(v, p); pn.value = v.place_name || ''; pa.value = v.address || ''; keep(); };
@@ -481,7 +493,7 @@ function openEntry(e, preset, draft) {
   const placeBox = h('div.f', null, h('span', null, 'Location'), h('div.chips', { style: 'margin-bottom:10px' }, (S.set.places || []).map(p => h('button.chip', { type: 'button', onclick: () => { setPlace({ place_name: p.name, address: p.address || '', lat: p.lat ?? spot?.lat ?? null, lng: p.lng ?? spot?.lng ?? null }); note.textContent = ''; } }, p.name)), h('button.chip.new', { type: 'button', onclick: () => locate() }, 'Where I am')), pn, pa, note);
   const notes = h('textarea', { id: 'notes', oninput: x => { v.notes = x.target.value; keep(); } }); notes.value = v.notes || '';
 
-  const asPreset = h('button.link', { type: 'button', onclick: () => { const i = h('input', { type: 'text', id: 'pname', placeholder: 'Name this button, then return', enterkeyhint: 'done', onkeydown: x => { if (x.key === 'Enter') { x.preventDefault(); const name = i.value.trim(); if (!name) return; (S.set.presets ||= []).push({ name, minutes: v.minutes, list_a: v.list_a, list_b: v.list_b, list_c: v.list_c, list_d: v.list_d, film_night: v.film_night }); saveSettings(); i.replaceWith(h('p.dim', null, `Added "${name}".`)); } } }); asPreset.replaceWith(i); i.focus(); } }, 'Save as a quick button');
+  const asPreset = h('button.link', { type: 'button', onclick: () => { const i = h('input', { type: 'text', id: 'pname', placeholder: 'Name this button, then return', enterkeyhint: 'done', onkeydown: x => { if (x.key === 'Enter') { x.preventDefault(); const name = i.value.trim(); if (!name) return; (S.set.presets ||= []).push({ name, minutes: v.minutes, list_a: v.list_a, list_b: v.list_b, list_c: v.list_c, list_d: v.list_d, list_f: v.list_f, film_night: v.film_night }); saveSettings(); i.replaceWith(h('p.dim', null, `Added "${name}".`)); } } }); asPreset.replaceWith(i); i.focus(); } }, 'Save as a quick button');
 
   sheet(isNew ? preset?.name || 'Log' : show(e.started_at, tz, { day: 'numeric', month: 'long', year: 'numeric' }), [
     h('div.row', null, h('label.f', { style: 'flex:2.3;margin-top:0' }, h('span', null, 'Started'), start_), h('label.f', { style: 'margin-top:0' }, h('span', null, 'Length'), mins)),
@@ -489,7 +501,7 @@ function openEntry(e, preset, draft) {
     chips('list_a', 8),
     h('div.f', null, h('span', null, label('by')), seg('started_by', [[label('them'), label('them')], [label('me'), label('me')]])),
     h('div.row.f', null, step('count_b', `${label('them')}: ${label('count')}`), step('count_a', `${label('me')}: ${label('count')}`)),
-    chips('list_c', 6), filmSw, filmBox, chips('list_d', 5), chips('list_b', 8), chips('list_e', 5), placeBox,
+    chips('list_c', 6), seen_, v.list_g?.length ? chips('list_g', 8) : null, filmSw, filmBox, chips('list_d', 5), chips('list_b', 8), chips('list_e', 5), placeBox,
     h('label.f', null, h('span', null, 'Notes'), notes), err, asPreset,
     isNew ? null : [e.state ? null : healthLink(e), del(async () => { const { error } = await db.from('entries').delete().eq('id', e.id); if (error) return toast('Could not delete it.'); S.entries = S.entries.filter(x => x.id !== e.id); S.open = S.open.filter(x => x.id !== e.id); closeSheet(); render(); toast('Deleted'); })]
   ], async () => {
@@ -498,7 +510,7 @@ function openEntry(e, preset, draft) {
     const at = fromWall(v.start, tz);
     if (new Date(at) > Date.now() + 6e4) return void (err.textContent = 'That start time is in the future.');
     const uniq = k => [...new Set(v[k] || [])];
-    const row = { state: null, started_at: at, tz, minutes: v.minutes, started_by: v.started_by, count_a: v.count_a, count_b: v.count_b, list_a: uniq('list_a'), list_b: uniq('list_b'), list_c: uniq('list_c'), list_d: uniq('list_d'), list_e: uniq('list_e'), film_night: !!v.film_night, film: v.film_night && v.film?.trim() || null, notes: v.notes?.trim() || null, place_name: v.place_name?.trim() || null, address: v.address?.trim() || null, lat: v.lat ?? null, lng: v.lng ?? null };
+    const row = { state: null, started_at: at, tz, minutes: v.minutes, started_by: v.started_by, count_a: v.count_a, count_b: v.count_b, list_a: uniq('list_a'), list_b: uniq('list_b'), list_c: uniq('list_c'), list_d: uniq('list_d'), list_e: uniq('list_e'), list_f: uniq('list_f'), list_g: uniq('list_g'), film_night: !!v.film_night, film: v.film_night && v.film?.trim() || null, notes: v.notes?.trim() || null, place_name: v.place_name?.trim() || null, address: v.address?.trim() || null, lat: v.lat ?? null, lng: v.lng ?? null };
     const { data, error } = isNew ? await db.from('entries').insert(row).select().single() : await db.from('entries').update(row).eq('id', e.id).select().single();
     if (error) return void (err.textContent = 'Did not save. Nothing is lost: check your connection and tap Save again.');
     S.entries = [data, ...S.entries.filter(x => x.id !== data.id)].sort((a, b) => a.started_at < b.started_at ? 1 : -1);

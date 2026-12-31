@@ -7,7 +7,7 @@ const $ = s => document.querySelector(s), app = $('#app');
 const TZ = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 const store = { get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } }, set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
 
-const S = { user: null, entries: [], open: [], timers: [], plans: [], early: false, key: null, links: null, set: {}, tab: 'home', sheet: null, limit: 40, q: '' };
+const S = { user: null, entries: [], open: [], timers: [], plans: [], films: [], early: false, key: null, links: null, set: {}, tab: 'home', sheet: null, limit: 40, q: '' };
 const LISTS = ['list_a', 'list_c', 'list_d', 'list_b', 'list_e'];
 const label = k => S.set.labels?.[k] || { timer: 'Timer', me: 'Me', them: 'Them', count: 'Count', list_a: 'What', list_b: 'More detail', list_c: 'Extras', list_d: 'Where', list_e: 'Finish', by: 'Started by', film: 'Film night', health: 'Daybook Health' }[k] || k;
 
@@ -67,10 +67,12 @@ async function all(table) {
   }
 }
 async function load() {
-  const [e, t, s, k, pl] = await Promise.all([all('entries'), all('timers'), db.from('settings').select('data').maybeSingle(), db.from('keys').select('tz,created_at,used_at').maybeSingle(), db.from('plans').select('*').order('start_on', { ascending: false })]);
+  const [e, t, s, k, pl, lb] = await Promise.all([all('entries'), all('timers'), db.from('settings').select('data').maybeSingle(), db.from('keys').select('tz,created_at,used_at').maybeSingle(), db.from('plans').select('*').order('start_on', { ascending: false }), db.from('library').select('data').maybeSingle()]);
   if (s.error) throw s.error;
   if (pl.error) throw pl.error;
   S.plans = pl.data;
+  const lib = lb.data?.data || {};
+  S.films = (lib.f || []).map(([title, mins, studio, seen, g, a, b]) => ({ title, mins, studio, seen: !!seen, genres: (g || '').split(',').filter(Boolean).map(x => lib.g?.[x] || x), stars: [...(a || '').split('|'), ...(b || '').split('|')].filter(Boolean) }));
   S.key = k.data || null;
   if (S.key && S.key.tz !== TZ()) db.from('keys').update({ tz: TZ() }).eq('user_id', S.user.id).then(() => {});
   /* started from the watch and not finished yet: kept out of the totals until saved */
@@ -311,7 +313,7 @@ function history_() {
   const box = h('div'), q = h('input', { type: 'search', id: 'q', placeholder: 'Search anything, like a place or film', value: S.q, 'aria-label': 'Search history', oninput: e => { S.q = e.target.value; S.limit = 40; fill(); } });
   const fill = () => {
     const w = S.q.toLowerCase().split(/\s+/).filter(Boolean);
-    const rows = S.entries.filter(e => { if (!w.length) return true; const t = [...LISTS.flatMap(k => e[k] || []), e.place_name, e.address, e.film, e.notes, e.started_by, show(e.started_at, e.tz, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })].join(' ').toLowerCase(); return w.every(x => t.includes(x)); });
+    const rows = S.entries.filter(e => { if (!w.length) return true; const t = [...LISTS.flatMap(k => e[k] || []), e.place_name, e.address, e.film, ...(filmOf(e.film) ? [...filmOf(e.film).genres, ...filmOf(e.film).stars] : []), e.notes, e.started_by, show(e.started_at, e.tz, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })].join(' ').toLowerCase(); return w.every(x => t.includes(x)); });
     const out = [h('p.dim', null, `${rows.length} of ${S.entries.length}`)]; let last;
     for (const e of rows.slice(0, S.limit)) { const m = show(e.started_at, e.tz, { month: 'long', year: 'numeric' }); if (m !== last) out.push(h('h2', null, last = m)); out.push(item(e)); }
     if (rows.length > S.limit) out.push(h('button.btn', { style: 'margin-top:16px', onclick: () => { S.limit += 60; fill(); } }, 'Show more'));
@@ -321,7 +323,7 @@ function history_() {
   const tl = h('details', { style: 'margin-top:14px' }, h('summary.link', null, `${label('timer')}: ${S.timers.length} recorded`), S.timers.map(t => h('button.item', { onclick: () => openTimer(t) },
     h('div.d', null, show(t.started_at, t.tz, { day: 'numeric' }), h('span', null, show(t.started_at, t.tz, { month: 'short' }))),
     h('div.t', null, durText((t.ended_at ? new Date(t.ended_at) : new Date()) - new Date(t.started_at))), h('div.m', null, show(t.started_at, t.tz, { year: 'numeric', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' })))));
-  return h('main.page', null, h('div.top', null, h('h1', null, 'History')), q, tl, box);
+  return h('main.page', null, h('div.top', null, h('h1', null, 'History')), q, tl, filmStats(), box);
 }
 function settings() {
   const yr = new Date().getFullYear(), num = (y, k) => h('input', { type: 'number', inputmode: 'numeric', id: `${k}${y}`, value: S.set.goals?.[y]?.[k] ?? '', onchange: e => { ((S.set.goals ||= {})[y] ||= {})[k] = +e.target.value || null; saveSettings(); } });
@@ -339,7 +341,7 @@ function settings() {
     (S.set.places || []).map((p, i) => h('div.top', { style: 'margin:0;gap:12px' }, h('div', null, p.name, h('div.dim.small', null, p.address || '', p.lat == null ? ' (spot not learned yet)' : '')), h('button.link', { onclick: () => { S.set.places.splice(i, 1); saveSettings(); render(); } }, 'Remove'))),
     h('h2', null, 'Your data'),
     h('button.btn', { onclick: exportAll }, 'Export everything'),
-    h('button.btn.bad', { style: 'margin-top:10px', onclick: async () => { await db.auth.signOut(); store.set('face', null); store.set('draft', null); store.set('sent', null); Object.assign(S, { user: null, entries: [], open: [], timers: [], plans: [], early: false, key: null, links: null, set: {}, tab: 'home' }); signIn(); } }, 'Sign out'));
+    h('button.btn.bad', { style: 'margin-top:10px', onclick: async () => { await db.auth.signOut(); store.set('face', null); store.set('draft', null); store.set('sent', null); Object.assign(S, { user: null, entries: [], open: [], timers: [], plans: [], films: [], early: false, key: null, links: null, set: {}, tab: 'home' }); signIn(); } }, 'Sign out'));
 }
 /* the private key is made here, on the phone. Only its hash is saved, so it can be shown once. */
 function watchBox() {
@@ -419,6 +421,30 @@ function fromAddress(text) {
   return { place_name: town, address: text };
 }
 
+/* films come from the guide app: picking one brings its genres and stars along */
+const filmOf = t => t && S.films.find(f => f.title.toLowerCase() === t.trim().toLowerCase());
+const filmLine = f => [f.mins && `${f.mins} min`, f.studio, f.genres.join(', ')].filter(Boolean).join(' · ');
+function filmPicker(v, keep) {
+  const box = h('div'), i = h('input', { type: 'text', id: 'film', autocomplete: 'off', placeholder: S.films.length ? 'Type a film or pick one' : '', value: v.film || '', oninput: x => { v.film = x.target.value; keep(); draw(); } });
+  const draw = () => {
+    const f = filmOf(v.film), q = (v.film || '').toLowerCase().trim(), logged = new Set(S.entries.map(e => e.film?.toLowerCase()));
+    if (f) return box.replaceChildren(h('p.dim.small', { style: 'margin:8px 0 0' }, filmLine(f)));
+    const hit = S.films.filter(x => !q || x.title.toLowerCase().includes(q)).sort((a, b) => (a.seen || logged.has(a.title.toLowerCase())) - (b.seen || logged.has(b.title.toLowerCase())) || a.title.localeCompare(b.title));
+    box.replaceChildren(h('div.chips', { style: 'margin-top:10px' }, hit.slice(0, 6).map(x => h('button.chip', { type: 'button', onclick: () => { v.film = i.value = x.title; keep(); draw(); } }, x.title))), hit.length > 6 ? h('p.dim.small', { style: 'margin:8px 0 0' }, `${hit.length - 6} more. Type part of the name to find one.`) : '');
+  };
+  draw(); return h('div.f', null, h('label', null, h('span.lab', null, 'Film'), i), box);
+}
+/* what the film nights add up to */
+function filmStats() {
+  const n = S.entries.filter(e => e.film_night); if (!n.length) return null;
+  const avg = a => { const m = a.map(e => e.minutes).filter(x => x != null); return m.length ? Math.round(m.reduce((x, y) => x + y, 0) / m.length) : null; };
+  const group = k => { const m = new Map(); for (const e of n) for (const x of filmOf(e.film)?.[k] || []) m.set(x, [...(m.get(x) || []), e]); return [...m].filter(x => x[1].length > 1).sort((a, b) => b[1].length - a[1].length || (avg(b[1]) || 0) - (avg(a[1]) || 0)).slice(0, 8); };
+  const table = (t, rows) => rows.length ? [h('h2', null, t), rows.map(([x, es]) => h('div.past.wide', null, h('b', null, x), h('span.dim', null, `${es.length} nights, ${avg(es) ?? '?'} min average`)))] : null;
+  return h('details', null, h('summary.link', null, `${label('film')}: ${n.length} recorded`), h('p.dim', null, `${avg(n) ?? '?'} min average, against ${avg(S.entries.filter(e => !e.film_night && yearOf(e) >= yearOf(n.at(-1)))) ?? '?'} for the rest.`),
+    n.map(e => h('button.item', { onclick: () => openEntry(e) }, h('div.d', null, show(e.started_at, e.tz, { day: 'numeric' }), h('span', null, show(e.started_at, e.tz, { month: 'short' }))), h('div.t', null, e.film || 'No film added'), h('div.m', null, [show(e.started_at, e.tz, { year: 'numeric' }), e.minutes != null && `${e.minutes} min`].filter(Boolean).join(' · ')))),
+    table('Genres', group('genres')), table('Stars', group('stars')), h('p.dim.small', null, 'Genres and stars show once they come up on two nights.'));
+}
+
 /* ---------- log or edit an entry ---------- */
 function openEntry(e, preset, draft) {
   const isNew = !e, tz = e?.tz || draft?.tz || TZ();
@@ -445,7 +471,7 @@ function openEntry(e, preset, draft) {
     draw(); return h('div.f', null, h('span', null, label(k)), wrap);
   };
   /* film night */
-  const filmBox = h('div', { hidden: !v.film_night }, h('label.f', null, h('span', null, 'Film'), h('input', { type: 'text', id: 'film', value: v.film || '', oninput: x => { v.film = x.target.value; keep(); } })));
+  const filmBox = h('div', { hidden: !v.film_night }, filmPicker(v, keep));
   const filmSw = h('button.sw', { type: 'button', 'aria-pressed': String(!!v.film_night), onclick: () => { v.film_night = !v.film_night; filmSw.setAttribute('aria-pressed', String(v.film_night)); filmBox.hidden = !v.film_night; keep(); } }, label('film'), h('i'));
   /* place */
   const pn = h('input', { type: 'text', id: 'pn', placeholder: 'Name', value: v.place_name || '', oninput: x => { v.place_name = x.target.value; keep(); } }), pa = h('input', { type: 'text', id: 'pa', placeholder: 'Address', value: v.address || '', style: 'margin-top:8px', oninput: x => { v.address = x.target.value; keep(); } }), note = h('p.dim.small', { style: 'margin:8px 0' });

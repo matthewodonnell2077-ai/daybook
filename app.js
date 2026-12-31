@@ -128,12 +128,12 @@ function render() {
   const y = window.scrollY;
   const page = S.tab === 'home' ? home() : S.tab === 'plan' ? planPage() : S.tab === 'trends' ? trendsPage() : S.tab === 'history' ? history_() : settings();
   const tab = (id, name, d, ex) => h('button', { onclick: () => { S.tab = id; render(); scrollTo(0, 0); }, 'aria-current': S.tab === id ? 'page' : null }, svg(d, ex), name);
-  app.replaceChildren(page, h('nav.tabs', { 'aria-label': 'Main' },
-    tab('home', 'Today', 'M12 7v5l3 2', '<circle cx="12" cy="12" r="9"/>'),
-    tab('plan', 'Plan', 'M4 9h16M8 3v4M16 3v4M9 14l2 2 4-4', '<rect x="4" y="5" width="16" height="16" rx="3"/>'),
-    h('button.add', { onclick: () => openEntry() }, svg('M12 5v14M5 12h14'), 'Log'),
-    tab('trends', 'Trends', 'M4 17l5-6 4 3 7-8M15 6h5v5'),
-    tab('history', 'History', 'M4 6h16M4 12h16M4 18h10')));
+  app.replaceChildren(page, h('nav.tabs', { 'aria-label': 'Main' }, h('div.bar4', null,
+    tab('home', 'Today', 'M12 7.5V12l3 2', '<circle cx="12" cy="12" r="9"/>'),
+    tab('plan', 'Plan', 'M4 10h16M8 3.5v3M16 3.5v3', '<rect x="4" y="5" width="16" height="15" rx="4"/>'),
+    tab('trends', 'Trends', 'M4 16.5l5-5.5 4 3 7-7.5M15.5 6.5H20V11'),
+    tab('history', 'History', 'M5 7h14M5 12h14M5 17h9')),
+    h('button.add', { 'aria-label': 'Log', onclick: () => openEntry() }, svg('M12 5v14M5 12h14'))));
   scrollTo(0, y);
 }
 
@@ -175,26 +175,36 @@ function endStats() {
   const n = S.timers.filter(t => t.end_kind); if (!n.length) return null;
   return h('div', { style: 'margin-bottom:14px' }, ['release', 'break'].map(k => { const m = n.filter(t => t.end_kind === k), c = {}; m.forEach(t => (t.end_why || []).forEach(x => c[x] = (c[x] || 0) + 1)); return m.length ? h('div.past.wide', null, h('b', null, `${TM(k)}: ${m.length}`), h('span.dim', null, Object.entries(c).sort((a, b) => b[1] - a[1]).map(([x, y]) => `${x} ${y}`).join(', '))) : null; }));
 }
-function clockNode(ms) { const x = dur(ms); return h('div.clock', { id: 'clock' }, x.d ? [x.d, h('small', null, 'd')] : null, x.h, h('small', null, 'h'), x.m, h('small', null, 'm')); }
+function clockNode(ms) { const x = dur(ms); return h('div.clock' + (x.d ? '.long' : ''), { id: 'clock' }, x.d ? [x.d, h('small', null, 'd')] : null, x.h, h('small', null, 'h'), x.m, h('small', null, 'm')); }
+/* Outer marks: one for each day of the cycle, longer on higher days. Dots: things planned. Inner line: this streak against the record. */
+function dial(inner, frac, go) {
+  const p = plan(), t = today(), n = p ? gap(p.start_on, t) : -1, len = p ? Math.max(gap(p.start_on, lastDay(p)) + 1, n + 1) : 60, C = 160, at = (deg, r) => [C + r * Math.sin(deg * Math.PI / 180), C - r * Math.cos(deg * Math.PI / 180)].map(x => x.toFixed(2)).join(' ');
+  let o = '';
+  for (let i = 0; i < len; i++) {
+    const a = i * 360 / len, lv = p ? p.data.levels?.[i] || 1 : 1, r1 = 118 + (p ? 5 + lv * 5 : 6), now = i === n;
+    o += `<path d="M${at(a, 118)}L${at(a, now ? 152 : r1)}" stroke="${now ? '#fff' : i < n || !p ? '#45454b' : '#ff4f7b'}" stroke-width="${p ? 5 : 2.5}" stroke-linecap="round"/>`;
+    const b = p && (p.data.beats || []).filter(x => gap(p.start_on, x.date) === i && kind(x.kind).scored); if (b?.length) o += `<circle cx="${at(a, 157).split(' ')[0]}" cy="${at(a, 157).split(' ')[1]}" r="3.6" fill="${b.every(x => x.result) ? '#6b6b72' : '#ffb545'}"/>`;
+  }
+  const R = 102, L = 2 * Math.PI * R;
+  o += `<circle cx="${C}" cy="${C}" r="${R}" fill="none" stroke="#222226" stroke-width="4"/>` + (frac ? `<circle cx="${C}" cy="${C}" r="${R}" fill="none" stroke="#46d3bd" stroke-width="4" stroke-linecap="round" stroke-dasharray="${L}" stroke-dashoffset="${L * (1 - Math.max(.004, Math.min(1, frac)))}" transform="rotate(-90 ${C} ${C})"/>` : '');
+  const tp = document.createElement('template'); tp.innerHTML = `<svg viewBox="0 0 320 320" aria-hidden="true">${o}</svg>`;
+  return h(p ? 'button.dial' : 'div.dial', p ? { onclick: () => { S.tab = 'plan'; render(); scrollTo(0, 0); } } : null, tp.content.firstChild, h('div.face', null, inner));
+}
+const dayLine = () => { const p = plan(); if (!p) return null; const n = gap(p.start_on, today()), lv = p.data.levels?.[n]; return `Day ${n + 1}${lv ? `, ${PL('level').toLowerCase()} ${lv} of 5` : ''}`; };
 function timerCard() {
-  const open = S.timers.find(t => !t.ended_at), st = streaks(), best = Math.max(0, ...st.map(s => s.b - s.a)), yr = new Date().getFullYear();
+  const open = S.timers.find(t => !t.ended_at), st = streaks(), yr = new Date().getFullYear(), tm = x => show(x, TZ(), { hour: 'numeric', minute: '2-digit' });
   const hours = S.timers.filter(t => yearOf(t) === yr).reduce((n, t) => n + ((t.ended_at ? +new Date(t.ended_at) : Date.now()) - new Date(t.started_at)) / 36e5, 0);
   const last = S.timers[0], by = last?.ended_at && last.end_kind === 'break' ? keepUntil(last.ended_at, last.tz) : 0, brk = Date.now() < by;
-  if (!open) return h('section.card.timer', null,
-    h('div', null, h('b', null, label('timer')), h('div.dim', null, brk ? `${endText(last)}, since ${show(last.ended_at, last.tz, { hour: 'numeric', minute: '2-digit' })}. Start again ${wall(new Date(by).toISOString(), last.tz).endsWith('T00:00') ? 'before midnight' : `by ${show(by, last.tz, { hour: 'numeric', minute: '2-digit' })}`} to keep the streak.` : S.timers[0] ? `Last one ended ${show(S.timers[0].ended_at, S.timers[0].tz, { day: 'numeric', month: 'long', year: 'numeric' })}. ${Math.round(hours).toLocaleString()}h in ${yr}.` : 'Nothing recorded yet.')),
-    h('button.btn.go', { onclick: startTimer }, 'Start'),
-    h('button.link', { onclick: () => openTimer({}) }, 'Add a past one'));
-  const s = st.find(x => x.open) || { a: +new Date(open.started_at), b: Date.now() }, run = Date.now() - s.a;
+  if (!open) return h('section.timer.hero', null, dial([h('div.n.off', null, `${label('timer')}: off`), h('div.clock', null, dayLine() ? dayLine().split(',')[0] : 'Ready'), dayLine()?.includes(',') ? h('div.u', null, dayLine().split(', ')[1].replace(/^./, x => x.toUpperCase())) : null]),
+    h('p.said', null, brk ? `${endText(last)}, since ${tm(last.ended_at)}. Start again ${wall(new Date(by).toISOString(), last.tz).endsWith('T00:00') ? 'before midnight' : `by ${tm(by)}`} to keep the streak.` : last ? `Last one ended ${show(last.ended_at, last.tz, { day: 'numeric', month: 'long', year: 'numeric' })}. ${Math.round(hours).toLocaleString()}h in ${yr}.` : 'Nothing recorded yet.'),
+    h('div.acts', null, h('button.btn', { onclick: () => openTimer({}) }, 'Add past'), h('button.btn.go', { onclick: startTimer }, 'Start')));
+  const s = st.find(x => x.open) || { a: +new Date(open.started_at), b: Date.now() }, run = Date.now() - s.a, d1 = x => (x / 864e5).toFixed(1);
   const free = streaks(true).find(x => x.open), split = free && free.a > s.a;
   const rec = Math.max(0, ...st.filter(x => !x.open).map(x => x.b - x.a)), tg = targetOf(open), tl = tg && new Date(tg) - Date.now();
-  return h('section.card.timer.on', null,
-    h('div', null, h('b', null, label('timer')), h('div.dim', null, `Since ${show(open.started_at, open.tz, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}`)),
-    clockNode(Date.now() - new Date(open.started_at)),
-    tg ? h('div', null, h('b', null, tl > 0 ? `${durText(tl)} to go` : 'Target reached'), h('div.dim', null, `Target ${show(tg, open.tz, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}`)) : null,
-    h('div', null, h('div.bar', null, h('i', { style: `width:${Math.min(100, 100 * run / (rec || run))}%` })),
-      h('div.dim.small', { style: 'margin-top:8px' }, run >= rec ? `Longest streak ever: ${(run / 864e5).toFixed(1)} days` : `Streak ${(run / 864e5).toFixed(1)} days. Record is ${(rec / 864e5).toFixed(1)}.`),
-      split ? h('div.dim.small', null, `${((Date.now() - free.a) / 864e5).toFixed(1)} days since the last ${TM('release').toLowerCase()}.`) : null),
-    h('div.row', null, h('button.btn', { onclick: () => openTimer(open) }, 'Edit'), h('button.btn.go', { onclick: () => stopTimer(open) }, 'Stop')));
+  return h('section.timer.hero', null, dial([h('div.n', null, label('timer')), clockNode(Date.now() - new Date(open.started_at)), h('div.u', null, dayLine() || '')], run / (rec || run)),
+    h('p.said', null, tg ? [h('b', null, tl > 0 ? `${durText(tl)} to go. ` : 'Target reached. '), `Target ${show(tg, open.tz, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}. `] : null,
+      `Since ${show(open.started_at, open.tz, { weekday: 'long', hour: 'numeric', minute: '2-digit' })}. `, run >= rec ? `Longest streak ever, ${d1(run)} days.` : `Streak ${d1(run)} days, record ${d1(rec)}.`, split ? ` ${d1(Date.now() - free.a)} days since the last ${TM('release').toLowerCase()}.` : null),
+    h('div.acts', null, h('button.btn', { onclick: () => openTimer(open) }, 'Edit'), h('button.btn.go', { onclick: () => stopTimer(open) }, 'Stop')));
 }
 async function startTimer(ev) {
   ev.currentTarget.disabled = true;
@@ -211,7 +221,7 @@ async function stopTimer(t) {
 
 function openCard(e) {
   const run = e.state === 'running', at = show(e.started_at, e.tz, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
-  return h('section.card.timer.on.pend', null, h('div', null, h('b', null, run ? 'Running now' : 'Ready to finish'), h('div.dim', null, run ? `Started ${at}` : `${at}${e.minutes != null ? `, ${e.minutes} min` : '. Never stopped, so add the length.'}`)),
+  return h('section.card.pend', null, h('div', null, h('b', null, run ? 'Running now' : 'Ready to finish'), h('div.dim', null, run ? `Started ${at}` : `${at}${e.minutes != null ? `, ${e.minutes} min` : '. Never stopped, so add the length.'}`)),
     run ? h('button.btn.go', { onclick: () => stopEntry(e) }, 'Stop') : h('button.btn.go', { onclick: () => openEntry(e) }, 'Add the details'));
 }
 async function stopEntry(e) {
@@ -267,11 +277,10 @@ function nextState(p, assume) {
 const icons = (p, d) => [...(p.data.beats || []).filter(b => b.date === d).map(b => kind(b.kind).icon + (b.result && b.result !== 'done' ? resIcon[b.result] : b.result ? '✓' : '')), p.data.quiet && d >= p.data.quiet[0] && d <= p.data.quiet[1] ? PL('quietIcon') : null].filter(Boolean).join(' ');
 function planCard() {
   const p = plan(); if (!p) return null;
-  const t = today(), n = gap(p.start_on, t), lv = p.data.levels?.[n], up = (p.data.beats || []).filter(b => !b.result && b.date >= t).sort((a, b) => a.date < b.date ? -1 : 1)[0], hol = Object.keys(S.set.days || {}).filter(d => d >= t && gap(t, d) <= 14).sort()[0];
-  const when = d => { const g = gap(t, d); return g === 0 ? 'today' : g === 1 ? 'tomorrow' : `${showDay(d)}, in ${g} days`; };
-  return h('button.card.plan', { onclick: () => { S.tab = 'plan'; render(); scrollTo(0, 0); } }, h('b', null, `Day ${n + 1}`, lv ? h('span.dim', null, ` · ${PL('level')} ${lv} of 5`) : null),
-    up ? h('div', null, `${kind(up.kind).icon} ${kind(up.kind).label} ${when(up.date)}`) : h('div.dim', null, 'Nothing else planned.'),
-    hol ? h('div.dim', null, `🎉 ${S.set.days[hol]} ${when(hol)}`) : null);
+  const t = today(), up = (p.data.beats || []).filter(b => !b.result && b.date >= t).slice(0, 2), hol = Object.keys(S.set.days || {}).filter(d => d >= t && gap(t, d) <= 14).sort()[0];
+  const when = d => { const g = gap(t, d); return g === 0 ? 'Today' : g === 1 ? 'Tomorrow' : g < 7 ? showDay(d, { weekday: 'long' }) : showDay(d); };
+  const rows = [...up.map(b => [b.date, kind(b.kind).icon, kind(b.kind).label]), ...(hol ? [[hol, '🎉', S.set.days[hol]]] : [])].sort((a, b) => a[0] < b[0] ? -1 : 1);
+  return rows.length ? h('button.plan', { onclick: () => { S.tab = 'plan'; render(); scrollTo(0, 0); } }, h('div.list', null, rows.map(([d, i, n]) => h('div.nx', null, h('span', null, i), h('b', null, n), h('span.dim', null, when(d)))))) : null;
 }
 async function setResult(p, b, result, entry) {
   const old = { ...b }; Object.assign(b, { result, entry: entry?.id });
@@ -327,20 +336,19 @@ function planPage() {
   past.filter(q => first && q.start_on >= S.set.plan?.since || false).forEach(q => { const stop = S.plans[S.plans.indexOf(q) - 1].start_on, len = gap(q.start_on, stop); for (const g of groups) g.days += Math.max(0, Math.min(g.b, len) - g.a + 1); S.entries.forEach(e => { const i = gap(q.start_on, nightOf(e)) + 1; if (i >= 1 && i <= len) { const g = groups.find(x => i >= x.a && i <= x.b); g.n++; if (e.started_by === label('them')) g.them++; } }); });
   return h('main.page', null, top, h('section.card', null, h('b', null, `Day ${n + 1}`), h('div.dim', null, `Day 1 was ${showDay(p.start_on)}.${p.data.next ? ` Next one expected ${showDay(p.data.next)}.` : ''}`)),
     dueCards(),
-    h('div.top', { style: 'margin:24px 0 6px' }, h('h2', { style: 'margin:0' }, 'This cycle'), t > p.start_on ? h('button.link', { onclick: () => { S.early = !S.early; render(); } }, S.early ? 'Hide earlier' : 'Show earlier') : null), rows,
+    h('div.top', { style: 'margin:24px 0 6px' }, h('h2', { style: 'margin:0' }, 'This cycle'), t > p.start_on ? h('button.link', { onclick: () => { S.early = !S.early; render(); } }, S.early ? 'Hide earlier' : 'Show earlier') : null), h('div.list', null, rows),
     ns ? [h('h2', null, 'Next cycle'), h('div.card', null, h('div', null, left ? 'If the rest land: ' : '', line(ns) || 'Nothing carried over'), ns.back ? h('div.dim', null, `${kind(ns.back).label} comes back from the pool.`) : null, ns.pool.length ? h('div.dim', null, `Pool: ${ns.pool.map(k => kind(k).label).join(', ')}`) : null)] : null,
-    h('h2', null, 'Results'), [p, ...past].filter(q => Object.keys(tally(q)).length).map(q => h('div.past', null, h('b', null, showDay(q.start_on, { month: 'short', day: 'numeric' })), h('span', null, score(q)), h('span.dim', null, q === p ? 'Now' : q.data.results ? (q.data.clean ? 'Clean' : '') : nextState(q)?.clean ? 'Clean' : ''))),
-    groups[0].days ? [h('h2', null, 'When it happens'), groups.map(g => h('div.past', null, h('b', null, g.b === 99 ? `Day ${g.a}+` : `${g.a} to ${g.b}`), h('span', null, `${(g.n / g.days * 7).toFixed(1)} a week`), h('span.dim', null, `${g.n ? Math.round(100 * g.them / g.n) : 0}% ${label('them')}`))), h('p.dim.small', null, `Sessions by day of the cycle, and how many ${label('them')} started. Finished cycles since ${showDay(S.set.plan.since, { month: 'long', year: 'numeric' })}.`)] : null);
+    h('h2', null, 'Results'), h('div.list', null, [p, ...past].filter(q => Object.keys(tally(q)).length).map(q => h('div.past', null, h('b', null, showDay(q.start_on, { month: 'short', day: 'numeric' })), h('span', null, score(q)), h('span.dim', null, q === p ? 'Now' : q.data.results ? (q.data.clean ? 'Clean' : '') : nextState(q)?.clean ? 'Clean' : '')))),
+    groups[0].days ? [h('h2', null, 'When it happens'), h('div.list', null, groups.map(g => h('div.past', null, h('b', null, g.b === 99 ? `Day ${g.a}+` : `${g.a} to ${g.b}`), h('span', null, `${(g.n / g.days * 7).toFixed(1)} a week`), h('span.dim', null, `${g.n ? Math.round(100 * g.them / g.n) : 0}% ${label('them')}`)))), h('p.dim.small', null, `Sessions by day of the cycle, and how many ${label('them')} started. Finished cycles since ${showDay(S.set.plan.since, { month: 'long', year: 'numeric' })}.`)] : null);
 }
 
 function yearCard() {
   const yr = new Date().getFullYear(), n = S.entries.filter(e => yearOf(e) === yr).length, g = S.set.goals?.[yr] || {}, goal = g.goal, str = g.stretch;
-  const target = goal && n >= goal && str ? str : goal, k = target ? Math.min(1, n / target) : 0, C = 2 * Math.PI * 46;
+  const target = goal && n >= goal && str ? str : goal, k = target ? Math.min(1, n / target) : 0;
   const day = Math.floor((Date.UTC(yr, new Date().getMonth(), new Date().getDate()) - Date.UTC(yr, 0, 1)) / 864e5) + 1, pace = target ? target * day / 365 : 0;
-  const t = document.createElement('template');
-  t.innerHTML = `<svg viewBox="0 0 116 116" role="img" aria-label="${n}${target ? ' of ' + target : ''}"><circle cx="58" cy="58" r="46" fill="none" stroke="#3b1a28" stroke-width="15"/><circle cx="58" cy="58" r="46" fill="none" stroke="#ff4f7b" stroke-width="15" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - k)}" transform="rotate(-90 58 58)" ${k ? '' : 'opacity="0"'}/><text x="58" y="67" text-anchor="middle" fill="#f4f5f8" font-size="27" font-weight="700" font-family="-apple-system,sans-serif">${n}</text></svg>`;
-  return h('section.card.year', null, t.content.firstChild, h('div', null, h('b', null, target ? (n > target ? `${n} in ${yr}, goal was ${target}` : `${n} of ${target} in ${yr}`) : `${plural(n, 'entry').replace('entrys', 'entries')} in ${yr}`),
-    h('div.dim', null, !target ? 'No goal set for this year.' : n >= goal ? (str && n < str ? `Goal closed. Stretch is ${str}.` : 'Closed.') : n >= pace ? `${Math.max(0, Math.round(n - pace))} ahead of pace.` : `${Math.ceil(pace - n)} behind pace.`)));
+  const line = !target ? 'No goal set for this year.' : n >= goal ? (str && n < str ? `Goal closed. Stretch is ${str}.` : 'Closed.') : n >= pace ? (n - pace >= 1 ? `${Math.floor(n - pace)} ahead of pace.` : 'On pace.') : `${Math.ceil(pace - n)} behind pace.`;
+  return h('section.card.year', null, h('div.big', null, h('b', null, n), h('span.dim', null, target ? (n > target ? `in ${yr}, goal was ${target}` : `of ${target} in ${yr}`) : `in ${yr}`)),
+    target ? h('div.bar', { role: 'img', 'aria-label': `${n} of ${target}` }, h('i', { style: `width:${100 * k}%` }), n < target ? h('u', { style: `left:${Math.min(99.4, 100 * pace / target)}%` }) : null) : null, h('div.dim', null, line));
 }
 function item(e) {
   const where = e.place_name && e.place_name !== 'Home' ? e.place_name : null, unsent = !e.health_at;
@@ -351,11 +359,11 @@ function item(e) {
 }
 function home() {
   const pre = S.set.presets || [];
-  return h('main.page', null, h('div.top', null, h('h1', null, new Intl.DateTimeFormat('en-AU', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date())), h('button.gear', { 'aria-label': 'Settings', onclick: () => { S.tab = 'settings'; render(); scrollTo(0, 0); } }, svg('M4 8h10M18 8h2M4 16h2M10 16h10', '<circle cx="16" cy="8" r="2"/><circle cx="8" cy="16" r="2"/>'))),
+  return h('main.page', null, h('div.top', null, h('h1', null, show(Date.now(), TZ(), { weekday: 'long' }), h('small', null, show(Date.now(), TZ(), { day: 'numeric', month: 'long' }))), h('button.round', { 'aria-label': 'Settings', onclick: () => { S.tab = 'settings'; render(); scrollTo(0, 0); } }, svg('M4 8h10M18 8h2M4 16h2M10 16h10', '<circle cx="16" cy="8" r="2"/><circle cx="8" cy="16" r="2"/>'))),
     !S.entries.length && !S.timers.length ? h('p.card', null, 'You are signed in. Your history has not been attached to this account yet.') : null,
     S.open.map(openCard), endCard(), dueCards(), timerCard(), planCard(), yearCard(), syncCard(),
     pre.length ? [h('h2', null, 'Quick log'), h('div.presets', null, pre.map(p => h('button.preset', { onclick: () => openEntry(null, p) }, p.name)))] : null,
-    S.entries.length ? [h('h2', null, 'Latest'), S.entries.slice(0, 4).map(item)] : null);
+    S.entries.length ? [h('h2', null, 'Latest'), h('div.list', null, S.entries.slice(0, 4).map(item))] : null);
 }
 function history_() {
   const box = h('div'), q = h('input', { type: 'search', id: 'q', placeholder: 'Search anything, like a place or film', value: S.q, 'aria-label': 'Search history', oninput: e => { S.q = e.target.value; S.limit = 40; fill(); } });
@@ -363,20 +371,20 @@ function history_() {
     const w = S.q.toLowerCase().split(/\s+/).filter(Boolean);
     const rows = S.entries.filter(e => { if (!w.length) return true; const t = [...LISTS.flatMap(k => e[k] || []), e.place_name, e.address, e.film, ...(filmOf(e.film) ? [...filmOf(e.film).genres, ...filmOf(e.film).stars] : []), e.notes, e.started_by, show(e.started_at, e.tz, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })].join(' ').toLowerCase(); return w.every(x => t.includes(x)); });
     const out = [h('p.dim', null, `${rows.length} of ${S.entries.length}`)]; let last;
-    for (const e of rows.slice(0, S.limit)) { const m = show(e.started_at, e.tz, { month: 'long', year: 'numeric' }); if (m !== last) out.push(h('h2', null, last = m)); out.push(item(e)); }
+    for (const e of rows.slice(0, S.limit)) { const m = show(e.started_at, e.tz, { month: 'long', year: 'numeric' }); if (m !== last) out.push(h('h2', null, last = m), h('div.list')); out.at(-1).append(item(e)); }
     if (rows.length > S.limit) out.push(h('button.btn', { style: 'margin-top:16px', onclick: () => { S.limit += 60; fill(); } }, 'Show more'));
     box.replaceChildren(...out);
   };
   fill();
-  const tl = h('details', { style: 'margin-top:14px' }, h('summary.link', null, `${label('timer')}: ${S.timers.length} recorded`), endStats(), S.timers.map(t => h('button.item', { onclick: () => openTimer(t) },
+  const tl = h('details', null, h('summary.link', null, `${label('timer')}: ${S.timers.length} recorded`), endStats(), S.timers.map(t => h('button.item', { onclick: () => openTimer(t) },
     h('div.d', null, show(t.started_at, t.tz, { day: 'numeric' }), h('span', null, show(t.started_at, t.tz, { month: 'short' }))),
     h('div.t', null, durText((t.ended_at ? new Date(t.ended_at) : new Date()) - new Date(t.started_at))), h('div.m', null, show(t.started_at, t.tz, { year: 'numeric', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' }), endText(t) ? ` · ${endText(t)}` : null))));
-  return h('main.page', null, h('div.top', null, h('h1', null, 'History')), q, tl, filmStats(), seenStats(), box);
+  return h('main.page', null, h('div.top', null, h('h1', null, 'History')), q, h('div.list.folds', null, tl, filmStats(), seenStats()), box);
 }
 function settings() {
   const yr = new Date().getFullYear(), num = (y, k) => h('input', { type: 'number', inputmode: 'numeric', id: `${k}${y}`, value: S.set.goals?.[y]?.[k] ?? '', onchange: e => { ((S.set.goals ||= {})[y] ||= {})[k] = +e.target.value || null; saveSettings(); } });
   const years = [...new Set([yr, new Date().getMonth() === 11 ? yr + 1 : yr])], face = store.get('face');
-  return h('main.page', null, h('div.top', null, h('h1', null, 'Settings')),
+  return h('main.page', null, h('div.top', null, h('h1', null, 'Settings'), h('button.round', { 'aria-label': 'Close settings', onclick: () => { S.tab = 'home'; render(); scrollTo(0, 0); } }, svg('M6 6l12 12M18 6L6 18'))),
     years.map(y => [h('h2', null, `${y} goal`), h('div.row', null, h('label', null, h('span.lab', null, 'Goal'), num(y, 'goal')), h('label', null, h('span.lab', null, 'Stretch'), num(y, 'stretch')))]),
     h('h2', null, 'Privacy'),
     window.PublicKeyCredential ? h('button.sw', { style: 'margin-top:0', 'aria-pressed': String(!!face), onclick: () => face ? (store.set('face', null), render()) : faceOn() }, 'Ask for Face ID when opened', h('i')) : null,
@@ -417,7 +425,7 @@ async function exportAll() {
 function sheet(title, body, onsave, close = closeSheet) {
   S.sheet?.remove();
   const save = h('button.btn.main', { onclick: async () => { save.disabled = true; try { await onsave(); } finally { save.disabled = false; } } }, 'Save');
-  S.sheet = h('div.sheet', { role: 'dialog', 'aria-modal': 'true', 'aria-label': title }, h('div.page', null, h('div.top', null, h('h1', null, title), h('button.link', { onclick: close }, 'Cancel')), body), h('div.save', null, save));
+  S.sheet = h('div.sheet', { role: 'dialog', 'aria-modal': 'true', 'aria-label': title }, h('div.page', null, h('div.top', null, h('h1', null, title), h('button.round', { 'aria-label': 'Cancel', onclick: close }, svg('M6 6l12 12M18 6L6 18'))), body), h('div.save', null, save));
   document.body.append(S.sheet); document.body.style.overflow = 'hidden';
 }
 function closeSheet() { S.sheet?.remove(); S.sheet = null; document.body.style.overflow = ''; }
@@ -497,7 +505,7 @@ function trendRows() {
   for (const m of rows) { const d = m.x == null || m.y == null ? 0 : m.p ? (Math.abs(m.x - m.y) >= 5 ? m.x - m.y : 0) : m.y ? (Math.abs(m.x / m.y - 1) >= 0.1 ? m.x - m.y : 0) : m.x; m.dir = Math.sign(d); }
   return rows.filter(m => m.x != null && m.y != null);
 }
-const arrow = d => { const s = svg(d > 0 ? 'M12 19V5M6 11l6-6 6 6' : d < 0 ? 'M12 5v14M6 13l6 6 6-6' : 'M5 12h14'); return h('span.arrow' + (d ? '.mv' : ''), null, s); };
+const arrow = d => d ? svg(d > 0 ? 'M12 19V5M6 11l6-6 6 6' : 'M12 5v14M6 13l6 6 6-6') : null;
 /* running totals through each year, one line a year */
 const CHARTS = () => ({ sessions: ['Sessions', e => 1], time: ['Hours together', e => (e.minutes || 0) / 60], them: [`${label('them')}: ${label('count')}`, e => e.count_b || 0], timer: [`${label('timer')} hours`, null] });
 const YCOL = y => ['#b98514', '#1fa08d', '#ff4f7b'][y % 3];
@@ -521,13 +529,13 @@ function yearChart() {
   const k = S.chart || 'sessions', y = +today().slice(0, 4), yrs = [y, y - 1, y - 2].map(x => [x, running(k, x)]).filter(x => x[1].length), p = project(k), g = k === 'sessions' ? S.set.goals?.[y]?.goal : null;
   const W = 340, H = 190, L = 40, R = 8, T = 10, B = 22, hi = Math.max(1, g || 0, p ? p.end : 0, ...yrs.flatMap(x => x[1].filter(v => v != null))), raw = hi / 4, mag = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(m => m >= raw && (m >= 1)) || 1, top = Math.ceil(hi / step) * step;
   const X = i => L + i / 365 * (W - L - R), Y = v => T + (1 - v / top) * (H - T - B), f1 = n => n.toFixed(1), fmt = v => v == null ? 'not logged' : Math.round(v).toLocaleString();
-  let o = ''; for (let v = 0; v <= top + 1e-6; v += step) o += `<path d="M${L} ${f1(Y(v))}H${W - R}" stroke="#2c3140" stroke-width="1"/><text x="${L - 6}" y="${f1(Y(v) + 4)}" text-anchor="end">${v.toLocaleString()}</text>`;
+  let o = ''; for (let v = 0; v <= top + 1e-6; v += step) o += `<path d="M${L} ${f1(Y(v))}H${W - R}" stroke="#2e2e33" stroke-width="1"/><text x="${L - 6}" y="${f1(Y(v) + 4)}" text-anchor="end">${v.toLocaleString()}</text>`;
   ['Jan', 'Apr', 'Jul', 'Oct'].forEach((m, i) => { o += `<text x="${f1(X([0, 90, 181, 273][i]))}" y="${H - 5}">${m}</text>`; });
-  if (g) o += `<path d="M${L} ${f1(Y(g))}H${W - R}" stroke="#a2a8b8" stroke-width="1"/><text x="${L + 4}" y="${f1(Y(g) - 5)}">Goal ${g}</text>`;
+  if (g) o += `<path d="M${L} ${f1(Y(g))}H${W - R}" stroke="#a1a1aa" stroke-width="1"/><text x="${L + 4}" y="${f1(Y(g) - 5)}">Goal ${g}</text>`;
   for (const [yr, a] of [...yrs].reverse()) { let d = '', on = false; a.forEach((v, i) => { if (v == null) { on = false; return; } d += `${on ? 'L' : 'M'}${f1(X(i))} ${f1(Y(v))}`; on = true; }); o += `<path d="${d}" fill="none" stroke="${YCOL(yr)}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`; }
   const n = yrs[0]?.[0] === y ? yrs[0][1] : null;
-  if (n && p) o += `<path d="M${f1(X(n.length - 1))} ${f1(Y(n.at(-1)))}L${f1(X(yLen(y) - 1))} ${f1(Y(p.end))}" fill="none" stroke="${YCOL(y)}" stroke-width="2" stroke-dasharray="2 5" stroke-linecap="round"/><circle cx="${f1(X(n.length - 1))}" cy="${f1(Y(n.at(-1)))}" r="4.5" fill="${YCOL(y)}" stroke="#171a24" stroke-width="2"/>`;
-  const tpl = document.createElement('template'); tpl.innerHTML = `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" tabindex="0" aria-label="${CHARTS()[k][0].replace(/[<>"&]/g, '')} through the year, one line for each year. Use the arrow keys to move.">${o}<path class="hair" d="" stroke="#f4f5f8" stroke-width="1" opacity=".7"/></svg>`;
+  if (n && p) o += `<path d="M${f1(X(n.length - 1))} ${f1(Y(n.at(-1)))}L${f1(X(yLen(y) - 1))} ${f1(Y(p.end))}" fill="none" stroke="${YCOL(y)}" stroke-width="2" stroke-dasharray="2 5" stroke-linecap="round"/><circle cx="${f1(X(n.length - 1))}" cy="${f1(Y(n.at(-1)))}" r="4.5" fill="${YCOL(y)}" stroke="#161618" stroke-width="2"/>`;
+  const tpl = document.createElement('template'); tpl.innerHTML = `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" tabindex="0" aria-label="${CHARTS()[k][0].replace(/[<>"&]/g, '')} through the year, one line for each year. Use the arrow keys to move.">${o}<path class="hair" d="" stroke="#ffffff" stroke-width="1" opacity=".7"/></svg>`;
   const el = tpl.content.firstChild, key = h('div.key'), hair = el.querySelector('.hair'); let at = gap(jan(y), today());
   const read = (i, mark) => { at = Math.max(0, Math.min(364, i)); hair.setAttribute('d', mark ? `M${f1(X(at))} ${T}V${H - B}` : ''); key.replaceChildren(h('b', null, showDay(addDay(jan(y), at), { day: 'numeric', month: 'short' })), ...yrs.map(([yr, a]) => h('span', null, h('i', { style: `background:${YCOL(yr)}` }), `${yr} `, h('b', null, yr === y && at >= a.length ? (p ? `about ${fmt(p.done + p.rate * (at - a.length + 1))}` : '–') : fmt(a[at]))))); };
   const move = ev => { const b = el.getBoundingClientRect(); read(Math.round(((ev.clientX - b.left) / b.width * W - L) / (W - L - R) * 365), true); };
@@ -554,8 +562,8 @@ function headed() {
   return out;
 }
 function trendsPage() {
-  const rows = trendRows(), y = today().slice(0, 4), grp = (t, rs) => rs.length ? [h('h2', null, t), h('div.card.trs', null, rs.map(m => h('div.tr', null, arrow(m.dir), h('div', null, h('b', null, m.n), h('div', null, m.u(m.x)), h('div.dim.small', null, `was ${m.u(m.y)}`)))))] : null, pj = headed();
-  return h('main.page', null, h('div.top', null, h('h1', null, 'Trends')), h('p.dim', { style: 'margin-top:-6px' }, 'Your last 90 days against the year before them.'),
+  const rows = trendRows(), y = today().slice(0, 4), grp = (t, rs) => rs.length ? [h('h2', null, t), h('div.card.trs', null, rs.map(m => h('div.tr', null, h('b', null, m.n), h('div.v', null, h('strong', null, m.u(m.x).split(' ')[0]), h('span.dim', null, m.u(m.x).split(' ').slice(1).join(' ')), arrow(m.dir)), h('div.cmp' + (m.n === label('timer') ? '.t' : ''), { 'aria-hidden': 'true' }, h('i', { style: `width:${100 * m.x / Math.max(m.x, m.y, 1e-9)}%` }), h('i.w', { style: `width:${100 * m.y / Math.max(m.x, m.y, 1e-9)}%` })), h('div.dim.small', null, `Was ${m.u(m.y)}`))))] : null, pj = headed();
+  return h('main.page', null, h('div.top', null, h('h1', null, 'Trends')), h('p.dim', { style: 'margin:-10px 4px 0' }, 'Your last 90 days against the year before them.'),
     rows.length ? [grp('Changing', rows.filter(m => m.dir)), grp('Steady', rows.filter(m => !m.dir))] : h('p.card', null, 'Trends show once there are 60 logged days on each side.'),
     pj.length ? [h('h2', null, `Where ${y} is heading`), h('div.card.trs', null, pj)] : null,
     h('h2', null, 'Through the year'), h('div.chips', { style: 'margin-bottom:12px' }, Object.entries(CHARTS()).map(([k, [n]]) => h('button.chip', { type: 'button', 'aria-pressed': String((S.chart || 'sessions') === k), onclick: () => { S.chart = k; render(); } }, n))), yearChart(),

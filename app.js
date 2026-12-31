@@ -49,11 +49,13 @@ const durText = ms => { const x = dur(ms); return x.d ? `${x.d}d ${x.h}h` : x.h 
 /* a break does not end a streak if it ends on the same calendar day or within 6.5 hours, whichever is later */
 const dateIn = (x, tz) => wall(new Date(x).toISOString(), tz).slice(0, 10);
 const keepUntil = (end, tz) => Math.max(+new Date(fromWall(addDay(dateIn(end, tz), 1) + 'T00:00', tz)), +new Date(end) + 6.5 * 36e5);
-function streaks() {
-  const out = [];
+/* strict: a release also ends it, even when locked again in time */
+function streaks(strict) {
+  const out = []; let prev;
   for (const t of [...S.timers].sort((a, b) => a.started_at < b.started_at ? -1 : 1)) {
     const a = +new Date(t.started_at), b = t.ended_at ? +new Date(t.ended_at) : Date.now(), last = out.at(-1);
-    if (last && a < keepUntil(last.b, t.tz)) { last.b = Math.max(last.b, b); last.open = !t.ended_at; } else out.push({ a, b, open: !t.ended_at });
+    const cut = strict && prev?.end_kind === 'release'; prev = t;
+    if (last && !cut && a < keepUntil(last.b, t.tz)) { last.b = Math.max(last.b, b); last.open = !t.ended_at; } else out.push({ a, b, open: !t.ended_at });
   }
   return out;
 }
@@ -182,13 +184,15 @@ function timerCard() {
     h('button.btn.go', { onclick: startTimer }, 'Start'),
     h('button.link', { onclick: () => openTimer({}) }, 'Add a past one'));
   const s = st.find(x => x.open) || { a: +new Date(open.started_at), b: Date.now() }, run = Date.now() - s.a;
+  const free = streaks(true).find(x => x.open), split = free && free.a > s.a;
   const rec = Math.max(0, ...st.filter(x => !x.open).map(x => x.b - x.a)), tg = targetOf(open), tl = tg && new Date(tg) - Date.now();
   return h('section.card.timer.on', null,
     h('div', null, h('b', null, label('timer')), h('div.dim', null, `Since ${show(open.started_at, open.tz, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}`)),
     clockNode(Date.now() - new Date(open.started_at)),
     tg ? h('div', null, h('b', null, tl > 0 ? `${durText(tl)} to go` : 'Target reached'), h('div.dim', null, `Target ${show(tg, open.tz, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}`)) : null,
     h('div', null, h('div.bar', null, h('i', { style: `width:${Math.min(100, 100 * run / (rec || run))}%` })),
-      h('div.dim.small', { style: 'margin-top:8px' }, run >= rec ? `Longest streak ever: ${(run / 864e5).toFixed(1)} days` : `Streak ${(run / 864e5).toFixed(1)} days. Record is ${(rec / 864e5).toFixed(1)}.`)),
+      h('div.dim.small', { style: 'margin-top:8px' }, run >= rec ? `Longest streak ever: ${(run / 864e5).toFixed(1)} days` : `Streak ${(run / 864e5).toFixed(1)} days. Record is ${(rec / 864e5).toFixed(1)}.`),
+      split ? h('div.dim.small', null, `${((Date.now() - free.a) / 864e5).toFixed(1)} days since the last ${TM('release').toLowerCase()}.`) : null),
     h('div.row', null, h('button.btn', { onclick: () => openTimer(open) }, 'Edit'), h('button.btn.go', { onclick: () => stopTimer(open) }, 'Stop')));
 }
 async function startTimer(ev) {

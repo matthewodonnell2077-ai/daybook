@@ -7,7 +7,7 @@ const $ = s => document.querySelector(s), app = $('#app');
 const TZ = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 const store = { get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } }, set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
 
-const S = { user: null, entries: [], open: [], timers: [], key: null, links: null, set: {}, tab: 'home', sheet: null, limit: 40, q: '' };
+const S = { user: null, entries: [], open: [], timers: [], plans: [], early: false, key: null, links: null, set: {}, tab: 'home', sheet: null, limit: 40, q: '' };
 const LISTS = ['list_a', 'list_c', 'list_d', 'list_b', 'list_e'];
 const label = k => S.set.labels?.[k] || { timer: 'Timer', me: 'Me', them: 'Them', count: 'Count', list_a: 'What', list_b: 'More detail', list_c: 'Extras', list_d: 'Where', list_e: 'Finish', by: 'Started by', film: 'Film night', health: 'Daybook Health' }[k] || k;
 
@@ -67,8 +67,10 @@ async function all(table) {
   }
 }
 async function load() {
-  const [e, t, s, k] = await Promise.all([all('entries'), all('timers'), db.from('settings').select('data').maybeSingle(), db.from('keys').select('tz,created_at,used_at').maybeSingle()]);
+  const [e, t, s, k, pl] = await Promise.all([all('entries'), all('timers'), db.from('settings').select('data').maybeSingle(), db.from('keys').select('tz,created_at,used_at').maybeSingle(), db.from('plans').select('*').order('start_on', { ascending: false })]);
   if (s.error) throw s.error;
+  if (pl.error) throw pl.error;
+  S.plans = pl.data;
   S.key = k.data || null;
   if (S.key && S.key.tz !== TZ()) db.from('keys').update({ tz: TZ() }).eq('user_id', S.user.id).then(() => {});
   /* started from the watch and not finished yet: kept out of the totals until saved */
@@ -116,10 +118,11 @@ function signIn(msg) {
 function render() {
   if (!S.user) return;
   const y = window.scrollY;
-  const page = S.tab === 'home' ? home() : S.tab === 'history' ? history_() : settings();
+  const page = S.tab === 'home' ? home() : S.tab === 'plan' ? planPage() : S.tab === 'history' ? history_() : settings();
   const tab = (id, name, d, ex) => h('button', { onclick: () => { S.tab = id; render(); scrollTo(0, 0); }, 'aria-current': S.tab === id ? 'page' : null }, svg(d, ex), name);
   app.replaceChildren(page, h('nav.tabs', { 'aria-label': 'Main' },
     tab('home', 'Today', 'M12 7v5l3 2', '<circle cx="12" cy="12" r="9"/>'),
+    tab('plan', 'Plan', 'M4 9h16M8 3v4M16 3v4M9 14l2 2 4-4', '<rect x="4" y="5" width="16" height="16" rx="3"/>'),
     h('button.add', { onclick: () => openEntry() }, svg('M12 5v14M5 12h14'), 'Log'),
     tab('history', 'History', 'M4 6h16M4 12h16M4 18h10'),
     tab('settings', 'Settings', 'M4 8h10M18 8h2M4 16h2M10 16h10', '<circle cx="16" cy="8" r="2"/><circle cx="8" cy="16" r="2"/>')));
@@ -168,6 +171,132 @@ async function stopEntry(e) {
   Object.assign(e, data); render(); openEntry(e);
 }
 
+/* ---------- plan: a cycle of days with things planned on them. All names come from settings ---------- */
+const PL = k => S.set.plan?.[k] || { quiet: 'Quiet days', quietIcon: '•', level: 'Level' }[k], RES = ['win', 'first', 'miss', 'clash'];
+const resName = k => S.set.results?.[k] || { win: 'Landed', first: 'They got in first', miss: 'Missed', clash: 'Clash' }[k], resIcon = { win: '✅', first: '💃', miss: '❌', clash: '⤬' };
+const kind = k => (S.set.kinds || []).find(x => x.key === k) || { key: k, label: k, icon: '•' };
+const day0 = d => Date.parse(d + 'T00:00:00Z'), addDay = (d, n) => new Date(day0(d) + n * 864e5).toISOString().slice(0, 10), gap = (a, b) => Math.round((day0(b) - day0(a)) / 864e5);
+const showDay = (d, o = { weekday: 'short', day: 'numeric', month: 'short' }) => show(d + 'T12:00:00Z', 'UTC', o);
+const today = () => wall(new Date().toISOString(), TZ()).slice(0, 10);
+/* anything before 4 am belongs to the night before */
+const nightOf = e => wall(new Date(+new Date(e.started_at) - 4 * 36e5).toISOString(), e.tz).slice(0, 10);
+const plan = () => S.plans.find(p => p.start_on <= today());
+const lastDay = p => p.data.next ? addDay(p.data.next, -1) : addDay(p.start_on, 27);
+async function savePlan(p) {
+  const { error } = await db.from('plans').update({ data: p.data, updated_at: new Date().toISOString() }).eq('id', p.id);
+  if (error) toast('Did not save. Check your connection.');
+  return !error;
+}
+/* what the log says about a planned thing */
+function suggest(b) {
+  const auto = kind(b.kind).auto, on = S.entries.filter(e => nightOf(e) === b.date).reverse();
+  if (auto === 'film') { const e = on.find(x => x.film_night); return e && { result: 'win', e }; }
+  if (auto === 'by') { const e = on.find(x => x.started_by === label('me')) || on.find(x => x.started_by === label('them')); return e && { result: e.started_by === label('me') ? 'win' : 'first', e }; }
+}
+function tally(p, assume) {
+  if (p.data.results) return p.data.results;
+  const t = {};
+  for (const b of p.data.beats || []) if (kind(b.kind).scored) { const x = t[b.kind] ||= [0, 0, 0, 0], res = b.result || assume; if (res === 'win') { x[0]++; x[1]++; } else if (res === 'miss') x[1]++; else if (res === 'clash') x[2]++; else if (res === 'first') x[3]++; }
+  return t;
+}
+/* two clean cycles in a row: one more. Each miss: one fewer, and at none it goes to the back of the pool.
+   A cycle with a win and no misses brings the first one back. Clashes and "got in first" change nothing. */
+function nextState(p, assume) {
+  const st = p.data.state; if (!st) return null;
+  const t = tally(p, assume), events = {}, pool = [...st.pool], out = [], v = Object.values(t), clean = v.some(x => x[0]) && !v.some(x => x[1] > x[0]);
+  for (const [k, { n, s }] of Object.entries(st.events)) {
+    const [w = 0, all = 0] = t[k] || [], miss = all - w;
+    if (miss) { if (n - miss > 0) events[k] = { n: n - miss, s: 0 }; else out.push(k); }
+    else if (w) events[k] = s + 1 >= 2 ? { n: n + 1, s: 0 } : { n, s: s + 1 };
+    else events[k] = { n, s };
+  }
+  let back = null;
+  if (clean && pool.length) { back = pool.shift(); events[back] = { n: 1, s: 0 }; }
+  return { events, pool: [...pool, ...out], back, clean };
+}
+const icons = (p, d) => [...(p.data.beats || []).filter(b => b.date === d).map(b => kind(b.kind).icon + (b.result && b.result !== 'done' ? resIcon[b.result] : b.result ? '✓' : '')), p.data.quiet && d >= p.data.quiet[0] && d <= p.data.quiet[1] ? PL('quietIcon') : null].filter(Boolean).join(' ');
+function planCard() {
+  const p = plan(); if (!p) return null;
+  const t = today(), n = gap(p.start_on, t), lv = p.data.levels?.[n], up = (p.data.beats || []).filter(b => !b.result && b.date >= t).sort((a, b) => a.date < b.date ? -1 : 1)[0], hol = Object.keys(S.set.days || {}).filter(d => d >= t && gap(t, d) <= 14).sort()[0];
+  const when = d => { const g = gap(t, d); return g === 0 ? 'today' : g === 1 ? 'tomorrow' : `${showDay(d)}, in ${g} days`; };
+  return h('button.card.plan', { onclick: () => { S.tab = 'plan'; render(); scrollTo(0, 0); } }, h('b', null, `Day ${n + 1}`, lv ? h('span.dim', null, ` · ${PL('level')} ${lv} of 5`) : null),
+    up ? h('div', null, `${kind(up.kind).icon} ${kind(up.kind).label} ${when(up.date)}`) : h('div.dim', null, 'Nothing else planned.'),
+    hol ? h('div.dim', null, `🎉 ${S.set.days[hol]} ${when(hol)}`) : null);
+}
+async function setResult(p, b, result, entry) {
+  const old = { ...b }; Object.assign(b, { result, entry: entry?.id });
+  if (!await savePlan(p)) Object.assign(b, { result: old.result, entry: old.entry });
+  render();
+}
+/* asks for a result once the day is here and the log has an answer, or the day has passed */
+function dueCards() {
+  const p = plan(); if (!p) return null;
+  return (p.data.beats || []).filter(b => !b.result && (b.date < today() || (b.date === today() && (suggest(b) || !kind(b.kind).scored)))).map(b => {
+    const k = kind(b.kind), s = suggest(b);
+    return h('section.card.due', null, h('b', null, `${k.icon} ${k.label}, ${showDay(b.date)}`), b.note ? h('div.dim', null, b.note) : null,
+      !k.scored ? h('div.row', null, h('button.btn.go', { onclick: () => setResult(p, b, 'done') }, 'Done'), h('button.btn', { onclick: () => openBeat(p, b) }, 'Change'))
+      : s ? [h('div.dim', null, `${s.e.started_by || 'A session'}${s.e.started_by ? ' started one' : ''} at ${show(s.e.started_at, s.e.tz, { hour: 'numeric', minute: '2-digit' })}. Count it as "${resName(s.result)}"?`), h('div.row', null, h('button.btn.go', { onclick: () => setResult(p, b, s.result, s.e) }, 'Yes'), h('button.btn', { onclick: () => openBeat(p, b) }, 'Something else'))]
+      : [h('div.dim', null, 'How did it go?'), h('div.res', null, RES.map(x => h('button.btn', { onclick: () => setResult(p, b, x) }, `${resIcon[x]} ${resName(x)}`))), h('button.link', { onclick: () => openBeat(p, b) }, 'It moved to another day')]);
+  });
+}
+function openBeat(p, b) {
+  const v = b ? { ...b } : { id: String(Date.now()), date: today() < p.start_on ? p.start_on : today(), kind: null, result: null }, err = h('p.err', { role: 'alert' });
+  const on = h('input', { type: 'date', id: 'bd', value: v.date, onchange: e => { v.date = e.target.value; } }), nt = h('input', { type: 'text', id: 'bn', value: v.note || '' }), resBox = h('div'), kinds = h('div.chips');
+  const draw = () => {
+    kinds.replaceChildren(...(S.set.kinds || []).map(k => h('button.chip', { type: 'button', 'aria-pressed': String(v.kind === k.key), onclick: () => { v.kind = k.key; v.result = null; draw(); } }, `${k.icon} ${k.label}`)));
+    const opts = kind(v.kind).scored ? RES.map(x => [x, `${resIcon[x]} ${resName(x)}`]) : [['done', '✓ Done']];
+    resBox.replaceChildren(...(v.kind ? [kind(v.kind).about ? h('p.dim.small', null, kind(v.kind).about) : '', h('div.f', null, h('span', null, 'Result'), h('div.res', null, opts.map(([x, t]) => h('button.chip', { type: 'button', 'aria-pressed': String(v.result === x), onclick: () => { v.result = v.result === x ? null : x; draw(); } }, t))))] : []));
+  };
+  draw();
+  sheet(b ? kind(b.kind).label : 'Add to the plan', [b ? null : kinds, h('label.f', null, h('span', null, 'Day'), on), resBox, h('label.f', null, h('span', null, 'Note'), nt), err,
+    b ? del(async () => { const old = p.data.beats; p.data.beats = old.filter(x => x !== b); if (!await savePlan(p)) { p.data.beats = old; return; } closeSheet(); render(); }) : null], async () => {
+    if (!v.kind) return void (err.textContent = 'Pick what it is.');
+    if (!v.date || v.date < p.start_on) return void (err.textContent = `Pick a day from ${showDay(p.start_on)} on.`);
+    v.note = nt.value.trim() || undefined;
+    const old = p.data.beats || []; p.data.beats = [...old.filter(x => x !== b), v].sort((x, y) => x.date < y.date ? -1 : 1);
+    if (!await savePlan(p)) { p.data.beats = old; return; }
+    closeSheet(); render(); toast('Saved');
+  });
+}
+function openStart() {
+  const cur = plan(), d = h('input', { type: 'date', id: 'sd', value: today(), max: today() }), err = h('p.err', { role: 'alert' });
+  sheet('New day 1', [h('label.f', null, h('span', null, 'First day'), d), h('p.dim.small', null, 'This closes the current cycle and carries the counts over. Then ask Claude to place the dates.'), err], async () => {
+    if (!d.value || d.value > today()) return void (err.textContent = 'Pick today or an earlier day.');
+    if (cur && gap(cur.start_on, d.value) < 15) return void (err.textContent = `That is too close to the last one, ${showDay(cur.start_on)}.`);
+    const waiting = (cur?.data.beats || []).filter(b => kind(b.kind).scored && !b.result);
+    if (waiting.length) return void (err.textContent = `Add a result first: ${waiting.map(b => `${kind(b.kind).label}, ${showDay(b.date)}`).join('; ')}.`);
+    const lens = S.plans.slice(0, 6).map((p, i, a) => i ? gap(p.start_on, a[i - 1].start_on) : gap(p.start_on, d.value)), len = Math.round(lens.reduce((a, b) => a + b, 0) / lens.length) || 28, n = cur && nextState(cur);
+    const base = S.set.plan?.levels || cur?.data.levels || [], levels = Array.from({ length: len }, (_, i) => base[i] ?? 1);
+    const { data, error } = await db.from('plans').insert({ start_on: d.value, data: { next: addDay(d.value, len), levels, beats: [], state: n ? { events: n.events, pool: n.pool } : undefined } }).select().single();
+    if (error) return void (err.textContent = 'Did not save. Check your connection and try again.');
+    S.plans.unshift(data); closeSheet(); render(); toast('Day 1 saved');
+  });
+}
+function planPage() {
+  const p = plan(), top = h('div.top', null, h('h1', null, 'Plan'), p ? h('button.link', { onclick: () => openBeat(p) }, '+ Add') : null);
+  if (!p) return h('main.page', null, top, h('p.dim', null, 'No cycle started yet.'), h('button.btn.go', { onclick: openStart }, 'Add day 1'));
+  const t = today(), n = gap(p.start_on, t), end = [lastDay(p), t].sort().at(-1), rows = [];
+  for (let d = S.early || t > end ? p.start_on : t; d <= end; d = addDay(d, 1)) {
+    const i = gap(p.start_on, d), lv = p.data.levels?.[i] || 0, bs = (p.data.beats || []).filter(b => b.date === d), q = p.data.quiet && d >= p.data.quiet[0] && d <= p.data.quiet[1];
+    rows.push(h('div.day' + (d === t ? '.now' : ''), null, h('div.dd', null, h('b', null, showDay(d, { weekday: 'short', day: 'numeric' })), h('span', null, `Day ${i + 1}`)),
+      h('div.lv', { role: 'img', 'aria-label': `${PL('level')} ${lv} of 5` }, [1, 2, 3, 4, 5].map(x => h('i' + (x <= lv ? '.f' : '')))),
+      h('div.dx', null, bs.map(b => h('button.beat', { onclick: () => openBeat(p, b) }, `${kind(b.kind).icon} ${kind(b.kind).label}${b.result === 'done' ? ' ✓' : b.result ? ` ${resIcon[b.result]} ${resName(b.result)}` : ''}`)),
+        S.set.days?.[d] ? h('div', null, `🎉 ${S.set.days[d]}`) : null, p.data.notes?.[d] ? h('div.dim.small', null, p.data.notes[d]) : null, q ? h('div.dim.small', null, `${PL('quietIcon')} ${PL('quiet')}`) : null)));
+  }
+  const left = (p.data.beats || []).some(b => kind(b.kind).scored && !b.result), ns = nextState(p, left ? 'win' : undefined), line = s => Object.entries(s.events).map(([k, x]) => `${kind(k).icon} ${kind(k).label} ${x.n}`).join(', ');
+  const score = q => Object.entries(tally(q)).map(([k, [w, a, c, f]]) => `${kind(k).icon} ${[a ? `${w}/${a}` : null, c ? '⤬' : null, f ? '💃' : null].filter(Boolean).join(' ') || '–'}`).join('   ');
+  const past = S.plans.filter(q => q.start_on < p.start_on);
+  /* how often things happened by part of the cycle, over finished cycles inside the log */
+  const first = S.entries.at(-1) && nightOf(S.entries.at(-1)), groups = [[1, 6], [7, 12], [13, 21], [22, 99]].map(([a, b]) => ({ a, b, days: 0, n: 0, them: 0 }));
+  past.filter(q => first && q.start_on >= S.set.plan?.since || false).forEach(q => { const stop = S.plans[S.plans.indexOf(q) - 1].start_on, len = gap(q.start_on, stop); for (const g of groups) g.days += Math.max(0, Math.min(g.b, len) - g.a + 1); S.entries.forEach(e => { const i = gap(q.start_on, nightOf(e)) + 1; if (i >= 1 && i <= len) { const g = groups.find(x => i >= x.a && i <= x.b); g.n++; if (e.started_by === label('them')) g.them++; } }); });
+  return h('main.page', null, top, h('section.card', null, h('b', null, `Day ${n + 1}`), h('div.dim', null, `Day 1 was ${showDay(p.start_on)}.${p.data.next ? ` Next one expected ${showDay(p.data.next)}.` : ''}`), h('button.btn', { style: 'margin-top:14px', onclick: openStart }, 'New day 1')),
+    dueCards(),
+    h('div.top', { style: 'margin:24px 0 6px' }, h('h2', { style: 'margin:0' }, 'This cycle'), t > p.start_on ? h('button.link', { onclick: () => { S.early = !S.early; render(); } }, S.early ? 'Hide earlier' : 'Show earlier') : null), rows,
+    ns ? [h('h2', null, 'Next cycle'), h('div.card', null, h('div', null, left ? 'If the rest land: ' : '', line(ns) || 'Nothing carried over'), ns.back ? h('div.dim', null, `${kind(ns.back).label} comes back from the pool.`) : null, ns.pool.length ? h('div.dim', null, `Pool: ${ns.pool.map(k => kind(k).label).join(', ')}`) : null)] : null,
+    h('h2', null, 'Results'), [p, ...past].filter(q => Object.keys(tally(q)).length).map(q => h('div.past', null, h('b', null, showDay(q.start_on, { month: 'short', day: 'numeric' })), h('span', null, score(q)), h('span.dim', null, q === p ? 'Now' : q.data.results ? (q.data.clean ? 'Clean' : '') : nextState(q)?.clean ? 'Clean' : ''))),
+    groups[0].days ? [h('h2', null, 'When it happens'), groups.map(g => h('div.past', null, h('b', null, g.b === 99 ? `Day ${g.a}+` : `${g.a} to ${g.b}`), h('span', null, `${(g.n / g.days * 7).toFixed(1)} a week`), h('span.dim', null, `${g.n ? Math.round(100 * g.them / g.n) : 0}% ${label('them')}`))), h('p.dim.small', null, `Sessions by day of the cycle, and how many ${label('them')} started. Finished cycles since ${showDay(S.set.plan.since, { month: 'long', year: 'numeric' })}.`)] : null);
+}
+
 function yearCard() {
   const yr = new Date().getFullYear(), n = S.entries.filter(e => yearOf(e) === yr).length, g = S.set.goals?.[yr] || {}, goal = g.goal, str = g.stretch;
   const target = goal && n >= goal && str ? str : goal, k = target ? Math.min(1, n / target) : 0, C = 2 * Math.PI * 46;
@@ -188,7 +317,7 @@ function home() {
   const pre = S.set.presets || [];
   return h('main.page', null, h('div.top', null, h('h1', null, new Intl.DateTimeFormat('en-AU', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date()))),
     !S.entries.length && !S.timers.length ? h('p.card', null, 'You are signed in. Your history has not been attached to this account yet.') : null,
-    S.open.map(openCard), timerCard(), yearCard(), syncCard(),
+    S.open.map(openCard), dueCards(), timerCard(), planCard(), yearCard(), syncCard(),
     pre.length ? [h('h2', null, 'Quick log'), h('div.presets', null, pre.map(p => h('button.preset', { onclick: () => openEntry(null, p) }, p.name)))] : null,
     S.entries.length ? [h('h2', null, 'Latest'), S.entries.slice(0, 4).map(item)] : null);
 }
@@ -224,7 +353,7 @@ function settings() {
     (S.set.places || []).map((p, i) => h('div.top', { style: 'margin:0;gap:12px' }, h('div', null, p.name, h('div.dim.small', null, p.address || '', p.lat == null ? ' (spot not learned yet)' : '')), h('button.link', { onclick: () => { S.set.places.splice(i, 1); saveSettings(); render(); } }, 'Remove'))),
     h('h2', null, 'Your data'),
     h('button.btn', { onclick: exportAll }, 'Export everything'),
-    h('button.btn.bad', { style: 'margin-top:10px', onclick: async () => { await db.auth.signOut(); store.set('face', null); store.set('draft', null); store.set('sent', null); Object.assign(S, { user: null, entries: [], open: [], timers: [], key: null, links: null, set: {}, tab: 'home' }); signIn(); } }, 'Sign out'));
+    h('button.btn.bad', { style: 'margin-top:10px', onclick: async () => { await db.auth.signOut(); store.set('face', null); store.set('draft', null); store.set('sent', null); Object.assign(S, { user: null, entries: [], open: [], timers: [], plans: [], early: false, key: null, links: null, set: {}, tab: 'home' }); signIn(); } }, 'Sign out'));
 }
 /* the private key is made here, on the phone. Only its hash is saved, so it can be shown once. */
 function watchBox() {
@@ -243,7 +372,7 @@ function watchBox() {
   return h('div', null, h('p.dim.small', { style: 'margin-top:0' }, 'Start and stop from your watch with two private links. They can only start and stop, never read anything.'), h('button.btn', { onclick: make }, 'Set up watch buttons'));
 }
 async function exportAll() {
-  const f = new File([JSON.stringify({ exported: new Date().toISOString(), entries: [...S.open, ...S.entries], timers: S.timers, settings: S.set }, null, 1)], 'daybook-export.json', { type: 'application/json' });
+  const f = new File([JSON.stringify({ exported: new Date().toISOString(), entries: [...S.open, ...S.entries], timers: S.timers, plans: S.plans, settings: S.set }, null, 1)], 'daybook-export.json', { type: 'application/json' });
   if (navigator.canShare?.({ files: [f] })) { try { await navigator.share({ files: [f] }); } catch {} return; }
   const a = h('a', { href: URL.createObjectURL(f), download: f.name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5e3);
 }

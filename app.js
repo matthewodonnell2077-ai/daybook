@@ -132,19 +132,59 @@ function render() {
   scrollTo(0, y);
 }
 
+const TM = k => S.set.timer?.[k] ?? { release: 'Done', break: 'Break', kitLabel: 'Kit', kits: [], why: {} }[k];
+const endText = t => t.end_kind ? [TM(t.end_kind), (t.end_why || []).join(', ')].filter(Boolean).join(': ') : '';
+/* a target set earlier in the same streak still counts after a break */
+function targetOf(open) {
+  const run = streaks().find(x => x.open);
+  return [...S.timers].filter(t => t.target_at && run && +new Date(t.started_at) >= run.a).sort((a, b) => a.started_at < b.started_at ? 1 : -1)[0]?.target_at || open.target_at;
+}
+/* ask once why it ended, also when it was stopped from the watch */
+function endCard() {
+  const t = S.timers.filter(x => x.ended_at).sort((a, b) => a.ended_at < b.ended_at ? 1 : -1)[0];
+  if (!t || t.end_kind || t.ended_at < '2026-12-31T14:00') return null;
+  return h('section.card.due', null, h('b', null, `${label('timer')} ended ${show(t.ended_at, t.tz, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}`), h('div.dim', null, `After ${durText(new Date(t.ended_at) - new Date(t.started_at))}. What was it for?`),
+    h('div.row', null, ['release', 'break'].map(k => h('button.btn', { onclick: () => openEnd(t, k) }, TM(k)))));
+}
+/* kind and reason, used when it ends and when editing */
+function whyBox(v) {
+  const box = h('div');
+  const draw = () => {
+    const k = v.end_kind, used = S.timers.filter(t => t.end_kind === k).flatMap(t => t.end_why || []), n = x => used.filter(y => y === x).length, opts = [...new Set([...(TM('why')?.[k] || []), ...used, ...v.end_why])].sort((a, b) => n(b) - n(a));
+    box.replaceChildren(h('div.f', null, h('span', null, 'Why it ended'), h('div.seg', null, ['release', 'break'].map(x => h('button', { type: 'button', 'aria-pressed': String(k === x), onclick: () => { v.end_kind = k === x ? null : x; v.end_why = []; draw(); } }, TM(x))))),
+      k ? h('div.f', null, h('span', null, k === 'release' ? 'What happened' : 'Reason'), h('div.chips', null, opts.map(x => h('button.chip', { type: 'button', 'aria-pressed': String(v.end_why.includes(x)), onclick: () => { v.end_why = v.end_why.includes(x) ? v.end_why.filter(y => y !== x) : [...v.end_why, x]; draw(); } }, x)),
+        h('button.chip.new', { type: 'button', onclick: ev => { const i = h('input', { type: 'text', 'aria-label': 'New option', placeholder: 'Type it, then return', enterkeyhint: 'done', onkeydown: y => { if (y.key === 'Enter') { y.preventDefault(); i.blur(); } }, onblur: () => { const t = i.value.trim(); if (t) { const same = opts.find(z => z.toLowerCase() === t.toLowerCase()) || t; if (!v.end_why.includes(same)) v.end_why = [...v.end_why, same]; } draw(); } }); ev.currentTarget.replaceWith(i); i.focus(); } }, '+ New'))) : '');
+  };
+  draw(); return box;
+}
+function openEnd(t, kind) {
+  const v = { end_kind: kind, end_why: [...(t.end_why || [])] }, err = h('p.err', { role: 'alert' });
+  sheet(`Ended after ${durText(new Date(t.ended_at) - new Date(t.started_at))}`, [whyBox(v), err], async () => {
+    if (!v.end_kind) return void (err.textContent = 'Pick one.');
+    const { error } = await db.from('timers').update(v).eq('id', t.id);
+    if (error) return void (err.textContent = 'Did not save. Check your connection and try again.');
+    Object.assign(t, v); closeSheet(); render(); toast('Saved');
+  });
+}
+function endStats() {
+  const n = S.timers.filter(t => t.end_kind); if (!n.length) return null;
+  return h('div', { style: 'margin-bottom:14px' }, ['release', 'break'].map(k => { const m = n.filter(t => t.end_kind === k), c = {}; m.forEach(t => (t.end_why || []).forEach(x => c[x] = (c[x] || 0) + 1)); return m.length ? h('div.past.wide', null, h('b', null, `${TM(k)}: ${m.length}`), h('span.dim', null, Object.entries(c).sort((a, b) => b[1] - a[1]).map(([x, y]) => `${x} ${y}`).join(', '))) : null; }));
+}
 function clockNode(ms) { const x = dur(ms); return h('div.clock', { id: 'clock' }, x.d ? [x.d, h('small', null, 'd')] : null, x.h, h('small', null, 'h'), x.m, h('small', null, 'm')); }
 function timerCard() {
   const open = S.timers.find(t => !t.ended_at), st = streaks(), best = Math.max(0, ...st.map(s => s.b - s.a)), yr = new Date().getFullYear();
   const hours = S.timers.filter(t => yearOf(t) === yr).reduce((n, t) => n + ((t.ended_at ? +new Date(t.ended_at) : Date.now()) - new Date(t.started_at)) / 36e5, 0);
+  const last = S.timers[0], brk = last?.end_kind === 'break' && Date.now() - new Date(last.ended_at) < 6.5 * 36e5;
   if (!open) return h('section.card.timer', null,
-    h('div', null, h('b', null, label('timer')), h('div.dim', null, S.timers[0] ? `Last one ended ${show(S.timers[0].ended_at, S.timers[0].tz, { day: 'numeric', month: 'long', year: 'numeric' })}. ${Math.round(hours).toLocaleString()}h in ${yr}.` : 'Nothing recorded yet.')),
+    h('div', null, h('b', null, label('timer')), h('div.dim', null, brk ? `${endText(last)}, since ${show(last.ended_at, last.tz, { hour: 'numeric', minute: '2-digit' })}. Start again by ${show(+new Date(last.ended_at) + 6.5 * 36e5, last.tz, { hour: 'numeric', minute: '2-digit' })} to keep the streak.` : S.timers[0] ? `Last one ended ${show(S.timers[0].ended_at, S.timers[0].tz, { day: 'numeric', month: 'long', year: 'numeric' })}. ${Math.round(hours).toLocaleString()}h in ${yr}.` : 'Nothing recorded yet.')),
     h('button.btn.go', { onclick: startTimer }, 'Start'),
     h('button.link', { onclick: () => openTimer({}) }, 'Add a past one'));
   const s = st.find(x => x.open) || { a: +new Date(open.started_at), b: Date.now() }, run = Date.now() - s.a;
-  const rec = Math.max(0, ...st.filter(x => !x.open).map(x => x.b - x.a));
+  const rec = Math.max(0, ...st.filter(x => !x.open).map(x => x.b - x.a)), tg = targetOf(open), tl = tg && new Date(tg) - Date.now();
   return h('section.card.timer.on', null,
     h('div', null, h('b', null, label('timer')), h('div.dim', null, `Since ${show(open.started_at, open.tz, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}`)),
     clockNode(Date.now() - new Date(open.started_at)),
+    tg ? h('div', null, h('b', null, tl > 0 ? `${durText(tl)} to go` : 'Target reached'), h('div.dim', null, `Target ${show(tg, open.tz, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}`)) : null,
     h('div', null, h('div.bar', null, h('i', { style: `width:${Math.min(100, 100 * run / (rec || run))}%` })),
       h('div.dim.small', { style: 'margin-top:8px' }, run >= rec ? `Longest streak ever: ${(run / 864e5).toFixed(1)} days` : `Streak ${(run / 864e5).toFixed(1)} days. Record is ${(rec / 864e5).toFixed(1)}.`)),
     h('div.row', null, h('button.btn', { onclick: () => openTimer(open) }, 'Edit'), h('button.btn.go', { onclick: () => stopTimer(open) }, 'Stop')));
@@ -159,7 +199,7 @@ async function stopTimer(t) {
   const end = new Date().toISOString();
   const { error } = await db.from('timers').update({ ended_at: end }).eq('id', t.id);
   if (error) return toast('Could not stop it. Check your connection.');
-  t.ended_at = end; render(); toast(`Stopped at ${durText(new Date(end) - new Date(t.started_at))}`);
+  t.ended_at = end; render(); openEnd(t, null);
 }
 
 function openCard(e) {
@@ -306,7 +346,7 @@ function home() {
   const pre = S.set.presets || [];
   return h('main.page', null, h('div.top', null, h('h1', null, new Intl.DateTimeFormat('en-AU', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date()))),
     !S.entries.length && !S.timers.length ? h('p.card', null, 'You are signed in. Your history has not been attached to this account yet.') : null,
-    S.open.map(openCard), dueCards(), timerCard(), planCard(), yearCard(), syncCard(),
+    S.open.map(openCard), endCard(), dueCards(), timerCard(), planCard(), yearCard(), syncCard(),
     pre.length ? [h('h2', null, 'Quick log'), h('div.presets', null, pre.map(p => h('button.preset', { onclick: () => openEntry(null, p) }, p.name)))] : null,
     S.entries.length ? [h('h2', null, 'Latest'), S.entries.slice(0, 4).map(item)] : null);
 }
@@ -321,9 +361,9 @@ function history_() {
     box.replaceChildren(...out);
   };
   fill();
-  const tl = h('details', { style: 'margin-top:14px' }, h('summary.link', null, `${label('timer')}: ${S.timers.length} recorded`), S.timers.map(t => h('button.item', { onclick: () => openTimer(t) },
+  const tl = h('details', { style: 'margin-top:14px' }, h('summary.link', null, `${label('timer')}: ${S.timers.length} recorded`), endStats(), S.timers.map(t => h('button.item', { onclick: () => openTimer(t) },
     h('div.d', null, show(t.started_at, t.tz, { day: 'numeric' }), h('span', null, show(t.started_at, t.tz, { month: 'short' }))),
-    h('div.t', null, durText((t.ended_at ? new Date(t.ended_at) : new Date()) - new Date(t.started_at))), h('div.m', null, show(t.started_at, t.tz, { year: 'numeric', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' })))));
+    h('div.t', null, durText((t.ended_at ? new Date(t.ended_at) : new Date()) - new Date(t.started_at))), h('div.m', null, show(t.started_at, t.tz, { year: 'numeric', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' }), endText(t) ? ` · ${endText(t)}` : null))));
   return h('main.page', null, h('div.top', null, h('h1', null, 'History')), q, tl, filmStats(), seenStats(), box);
 }
 function settings() {
@@ -378,15 +418,17 @@ function closeSheet() { S.sheet?.remove(); S.sheet = null; document.body.style.o
 const del = (fn) => { let armed; const b = h('button.btn.bad', { style: 'margin-top:28px', onclick: () => { if (armed) return fn(); armed = true; b.textContent = 'Tap again to delete for good'; setTimeout(() => { armed = false; b.textContent = 'Delete'; }, 4e3); } }, 'Delete'); return b; };
 
 function openTimer(t) {
-  const tz = t.tz || TZ(), a = h('input', { type: 'datetime-local', id: 'ta', value: t.started_at ? wall(t.started_at, tz) : '' }), b = h('input', { type: 'datetime-local', id: 'tb', value: t.ended_at ? wall(t.ended_at, tz) : '' }), nt = h('textarea', { id: 'tn' }), err = h('p.err', { role: 'alert' });
+  const tz = t.tz || TZ(), a = h('input', { type: 'datetime-local', id: 'ta', value: t.started_at ? wall(t.started_at, tz) : '' }), b = h('input', { type: 'datetime-local', id: 'tb', value: t.ended_at ? wall(t.ended_at, tz) : '' }), tgI = h('input', { type: 'datetime-local', id: 'tt', value: t.target_at ? wall(t.target_at, tz) : '' }), v = { end_kind: t.end_kind || null, end_why: [...(t.end_why || [])] }, kits = [...new Set([...(TM('kits') || []), t.kit].filter(Boolean))], nt = h('textarea', { id: 'tn' }), err = h('p.err', { role: 'alert' });
   nt.value = t.notes || '';
-  sheet(t.id ? `Edit ${label('timer').toLowerCase()}` : 'Add a past one', [h('label.f', null, h('span', null, 'Started'), a), h('label.f', null, h('span', null, t.id && !t.ended_at ? 'Ended (leave empty if still going)' : 'Ended'), b), h('label.f', null, h('span', null, 'Notes'), nt), err,
+  let kit = t.kit || TM('kits')?.[0] || null; const kitBox = h('div.chips'), kd = () => kitBox.replaceChildren(...kits.map(x => h('button.chip', { type: 'button', 'aria-pressed': String(x === kit), onclick: () => { kit = x; kd(); } }, x))); kd();
+  sheet(t.id ? `Edit ${label('timer').toLowerCase()}` : 'Add a past one', [h('label.f', null, h('span', null, 'Started'), a), h('label.f', null, h('span', null, t.id && !t.ended_at ? 'Ended (leave empty if still going)' : 'Ended'), b), t.id && !t.ended_at ? h('label.f', null, h('span', null, 'Target or release date (optional)'), tgI) : whyBox(v), kits.length > 1 ? h('div.f', null, h('span', null, TM('kitLabel')), kitBox) : null, h('label.f', null, h('span', null, 'Notes'), nt), err,
     t.id ? del(async () => { const { error } = await db.from('timers').delete().eq('id', t.id); if (error) return toast('Could not delete it.'); S.timers = S.timers.filter(x => x.id !== t.id); closeSheet(); render(); }) : null],
   async () => {
     if (!a.value) return void (err.textContent = 'Add a start time.');
     if (!b.value && (!t.id || t.ended_at)) return void (err.textContent = 'Add an end time.');
-    const row = { started_at: fromWall(a.value, tz), ended_at: b.value ? fromWall(b.value, tz) : null, tz, notes: nt.value.trim() || null };
+    const row = { started_at: fromWall(a.value, tz), ended_at: b.value ? fromWall(b.value, tz) : null, tz, notes: nt.value.trim() || null, kit, target_at: tgI.value ? fromWall(tgI.value, tz) : null, end_kind: b.value ? v.end_kind : null, end_why: b.value ? v.end_why : [] };
     if (row.ended_at && row.ended_at <= row.started_at) return void (err.textContent = 'The end has to be after the start.');
+    if (row.target_at && row.target_at <= row.started_at) return void (err.textContent = 'The target has to be after the start.');
     const end = row.ended_at || '9999';
     if (S.timers.some(x => x.id !== t.id && x.started_at && new Date(x.started_at) < new Date(end === '9999' ? 8e15 : end) && new Date(x.ended_at || 8e15) > new Date(row.started_at))) return void (err.textContent = 'That overlaps another one.');
     if (t.id) row.hours_logged = null;

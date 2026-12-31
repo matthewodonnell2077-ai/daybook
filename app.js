@@ -295,6 +295,15 @@ async function whereAmI(spot) {
   } catch { return { place_name: '', address: '', lat: p.lat, lng: p.lng }; }
 }
 
+/* same house number, street and postcode counts as the same place, so "Cr" and "Crescent" both match */
+function fromAddress(text) {
+  const key = t => { const m = (t || '').toLowerCase().match(/(?:^|,\s*|\/)(\d+[a-z]?)\s+(\p{L}+)/u); return m && `${m[1]} ${m[2]}`; }, post = t => (t || '').match(/\b\d{4}\b(?!.*\b\d{4}\b)/)?.[0];
+  const p = (S.set.places || []).find(x => key(x.address) && key(x.address) === key(text) && (!post(text) || !post(x.address) || post(text) === post(x.address)));
+  if (p) return { place_name: p.name, address: p.address, lat: p.lat ?? null, lng: p.lng ?? null };
+  const seg = text.split(',').map(x => x.trim()), i = seg.findIndex(x => /^(\d|.*\/\d)/.test(x)), town = (seg[i + 1] || '').replace(/\s+(QLD|NSW|VIC|SA|WA|TAS|NT|ACT)?\s*\d{4}$/i, '').trim();
+  return { place_name: town, address: text };
+}
+
 /* ---------- log or edit an entry ---------- */
 function openEntry(e, preset, draft) {
   const isNew = !e, tz = e?.tz || draft?.tz || TZ();
@@ -359,6 +368,7 @@ function openEntry(e, preset, draft) {
     closeSheet(); render(); toast('Saved');
   }, () => { if (isNew) store.set('draft', null); closeSheet(); });
   if (isNew && !v.place_name) locate();
+  else if (e?.state && !v.place_name && v.address) { setPlace(fromAddress(v.address)); note.textContent = 'Filled in from where you started it.'; }
   else if (e?.state && !v.place_name && v.lat != null) locate({ lat: v.lat, lng: v.lng });
 }
 /* remember a named spot the first time it is used with a location */

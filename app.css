@@ -22,6 +22,7 @@ h2{font-size:20px;margin:28px 0 12px;font-weight:700}
 .clock small{font-size:20px;color:var(--dim);font-weight:600;letter-spacing:0;margin:0 8px 0 2px}
 .bar{height:12px;border-radius:9px;background:var(--card2);overflow:hidden}.bar i{display:block;height:100%;border-radius:9px;background:var(--b)}
 .on{background:linear-gradient(160deg,#103a38,#171a24 70%)}
+.pend{margin-bottom:14px}
 /* year ring */
 .year{display:flex;gap:18px;align-items:center;margin-top:14px}
 .year svg{width:116px;height:116px;flex:none}.year b{font-size:19px;display:block}

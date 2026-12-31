@@ -173,7 +173,7 @@ function home() {
   const pre = S.set.presets || [];
   return h('main.page', null, h('div.top', null, h('h1', null, new Intl.DateTimeFormat('en-AU', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date()))),
     !S.entries.length && !S.timers.length ? h('p.card', null, 'You are signed in. Your history has not been attached to this account yet.') : null,
-    timerCard(), yearCard(),
+    timerCard(), yearCard(), syncCard(),
     pre.length ? [h('h2', null, 'Quick log'), h('div.presets', null, pre.map(p => h('button.preset', { onclick: () => openEntry(null, p) }, p.name)))] : null,
     S.entries.length ? [h('h2', null, 'Latest'), S.entries.slice(0, 4).map(item)] : null);
 }
@@ -208,7 +208,7 @@ function settings() {
     (S.set.places || []).map((p, i) => h('div.top', { style: 'margin:0;gap:12px' }, h('div', null, p.name, h('div.dim.small', null, p.address || '', p.lat == null ? ' (spot not learned yet)' : '')), h('button.link', { onclick: () => { S.set.places.splice(i, 1); saveSettings(); render(); } }, 'Remove'))),
     h('h2', null, 'Your data'),
     h('button.btn', { onclick: exportAll }, 'Export everything'),
-    h('button.btn.bad', { style: 'margin-top:10px', onclick: async () => { await db.auth.signOut(); store.set('face', null); store.set('draft', null); Object.assign(S, { user: null, entries: [], timers: [], set: {}, tab: 'home' }); signIn(); } }, 'Sign out'));
+    h('button.btn.bad', { style: 'margin-top:10px', onclick: async () => { await db.auth.signOut(); store.set('face', null); store.set('draft', null); store.set('sent', null); Object.assign(S, { user: null, entries: [], timers: [], set: {}, tab: 'home' }); signIn(); } }, 'Sign out'));
 }
 async function exportAll() {
   const f = new File([JSON.stringify({ exported: new Date().toISOString(), entries: S.entries, timers: S.timers, settings: S.set }, null, 1)], 'daybook-export.json', { type: 'application/json' });
@@ -321,7 +321,8 @@ function openEntry(e, preset, draft) {
     S.entries = [data, ...S.entries.filter(x => x.id !== data.id)].sort((a, b) => a.started_at < b.started_at ? 1 : -1);
     if (isNew) store.set('draft', null);
     learnPlace(row);
-    render(); isNew ? done(data) : (closeSheet(), toast('Saved'));
+    if (isNew) S.tab = 'home';
+    closeSheet(); render(); toast('Saved');
   }, () => { if (isNew) store.set('draft', null); closeSheet(); });
   if (isNew && !v.place_name) locate();
 }
@@ -335,17 +336,29 @@ function learnPlace(r) {
 }
 
 /* ---------- Apple Health, through a Shortcut on the phone ---------- */
-function healthLink(e) {
-  const when = wall(e.started_at, TZ()).replace('T', ' ');
-  return h('a.btn' + (e.health_at ? '' : '.go'), { style: 'margin-top:20px', href: `shortcuts://run-shortcut?name=${encodeURIComponent(label('health'))}&input=text&text=${encodeURIComponent(when)}`, onclick: async () => {
-    const at = new Date().toISOString(), { error } = await db.from('entries').update({ health_at: at }).eq('id', e.id);
-    if (!error) { const x = S.entries.find(y => y.id === e.id); if (x) x.health_at = at; }
-    closeSheet(); render();
-  } }, e.health_at ? 'Send to Health again' : 'Add to Apple Health');
+const healthUrl = list => `shortcuts://run-shortcut?name=${encodeURIComponent(label('health'))}&input=text&text=${encodeURIComponent(list.map(e => wall(e.started_at, TZ()).replace('T', ' ')).join('\n'))}`;
+async function markSent(ids, at) {
+  const { error } = await db.from('entries').update({ health_at: at }).in('id', ids);
+  if (error) { toast('Could not update Daybook. Check your connection.'); return false; }
+  for (const e of S.entries) if (ids.includes(e.id)) e.health_at = at;
+  return true;
 }
-function done(e) {
-  sheet('Saved', [h('p', null, `${e.list_a.join(', ')}${e.minutes != null ? `, ${e.minutes} min` : ''}`), healthLink(e), h('button.btn', { style: 'margin-top:10px', onclick: closeSheet }, 'Done')], () => {});
-  S.sheet.querySelector('.save').remove(); S.sheet.querySelector('.top .link').remove();
+function healthLink(e) {
+  return h('a.btn', { style: 'margin-top:20px', href: healthUrl([e]), onclick: async () => { await markSent([e.id], new Date().toISOString()); closeSheet(); render(); } }, e.health_at ? 'Send to Health again' : 'Add to Apple Health');
+}
+/* one button for everything not sent yet, oldest first, with a way to take it back */
+function syncCard() {
+  const todo = S.entries.filter(e => !e.health_at).reverse(), last = store.get('sent');
+  if (todo.length) return h('a.btn.go', { id: 'sync', style: 'margin-top:14px', href: healthUrl(todo), onclick: async ev => {
+    if (ev.currentTarget.dataset.busy) return ev.preventDefault();
+    ev.currentTarget.dataset.busy = 1;
+    const ids = todo.map(e => e.id);
+    if (await markSent(ids, new Date().toISOString())) store.set('sent', ids);
+    render();
+  } }, `Sync ${todo.length} to Apple Health`);
+  if (last?.length) return h('div.card', { id: 'sent', style: 'margin-top:14px' }, h('div', null, `Sent ${last.length} to Apple Health. Did the shortcut finish?`),
+    h('div.row', { style: 'margin-top:12px' }, h('button.btn', { onclick: async () => { if (await markSent(last, null)) store.set('sent', null); render(); } }, 'No, undo'), h('button.btn', { onclick: () => { store.set('sent', null); render(); } }, 'Yes')));
+  return null;
 }
 
 /* ---------- cover and Face ID ---------- */

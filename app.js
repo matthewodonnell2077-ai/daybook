@@ -46,13 +46,14 @@ const yearOf = e => +parts(new Date(e.started_at), e.tz).year;
 function dur(ms) { const m = Math.max(0, Math.floor(ms / 6e4)); return { d: Math.floor(m / 1440), h: Math.floor(m % 1440 / 60), m: m % 60 }; }
 const durText = ms => { const x = dur(ms); return x.d ? `${x.d}d ${x.h}h` : x.h ? `${x.h}h ${x.m}m` : `${x.m}m`; };
 
-/* a break does not end a streak if it starts and ends on the same calendar day */
+/* a break does not end a streak if it ends on the same calendar day or within 6.5 hours, whichever is later */
 const dateIn = (x, tz) => wall(new Date(x).toISOString(), tz).slice(0, 10);
+const keepUntil = (end, tz) => Math.max(+new Date(fromWall(addDay(dateIn(end, tz), 1) + 'T00:00', tz)), +new Date(end) + 6.5 * 36e5);
 function streaks() {
   const out = [];
   for (const t of [...S.timers].sort((a, b) => a.started_at < b.started_at ? -1 : 1)) {
     const a = +new Date(t.started_at), b = t.ended_at ? +new Date(t.ended_at) : Date.now(), last = out.at(-1);
-    if (last && (a <= last.b || dateIn(last.b, t.tz) === dateIn(a, t.tz))) { last.b = Math.max(last.b, b); last.open = !t.ended_at; } else out.push({ a, b, open: !t.ended_at });
+    if (last && a < keepUntil(last.b, t.tz)) { last.b = Math.max(last.b, b); last.open = !t.ended_at; } else out.push({ a, b, open: !t.ended_at });
   }
   return out;
 }
@@ -175,9 +176,9 @@ function clockNode(ms) { const x = dur(ms); return h('div.clock', { id: 'clock' 
 function timerCard() {
   const open = S.timers.find(t => !t.ended_at), st = streaks(), best = Math.max(0, ...st.map(s => s.b - s.a)), yr = new Date().getFullYear();
   const hours = S.timers.filter(t => yearOf(t) === yr).reduce((n, t) => n + ((t.ended_at ? +new Date(t.ended_at) : Date.now()) - new Date(t.started_at)) / 36e5, 0);
-  const last = S.timers[0], brk = last?.ended_at && last.end_kind === 'break' && dateIn(last.ended_at, last.tz) === dateIn(Date.now(), last.tz);
+  const last = S.timers[0], by = last?.ended_at && last.end_kind === 'break' ? keepUntil(last.ended_at, last.tz) : 0, brk = Date.now() < by;
   if (!open) return h('section.card.timer', null,
-    h('div', null, h('b', null, label('timer')), h('div.dim', null, brk ? `${endText(last)}, since ${show(last.ended_at, last.tz, { hour: 'numeric', minute: '2-digit' })}. Start again before midnight to keep the streak.` : S.timers[0] ? `Last one ended ${show(S.timers[0].ended_at, S.timers[0].tz, { day: 'numeric', month: 'long', year: 'numeric' })}. ${Math.round(hours).toLocaleString()}h in ${yr}.` : 'Nothing recorded yet.')),
+    h('div', null, h('b', null, label('timer')), h('div.dim', null, brk ? `${endText(last)}, since ${show(last.ended_at, last.tz, { hour: 'numeric', minute: '2-digit' })}. Start again ${wall(new Date(by).toISOString(), last.tz).endsWith('T00:00') ? 'before midnight' : `by ${show(by, last.tz, { hour: 'numeric', minute: '2-digit' })}`} to keep the streak.` : S.timers[0] ? `Last one ended ${show(S.timers[0].ended_at, S.timers[0].tz, { day: 'numeric', month: 'long', year: 'numeric' })}. ${Math.round(hours).toLocaleString()}h in ${yr}.` : 'Nothing recorded yet.')),
     h('button.btn.go', { onclick: startTimer }, 'Start'),
     h('button.link', { onclick: () => openTimer({}) }, 'Add a past one'));
   const s = st.find(x => x.open) || { a: +new Date(open.started_at), b: Date.now() }, run = Date.now() - s.a;

@@ -358,11 +358,9 @@ function item(e) {
     h('div.m', null, [show(e.started_at, e.tz, { weekday: 'short', hour: 'numeric', minute: '2-digit' }), e.minutes != null && `${e.minutes} min`, where, e.film].filter(Boolean).join(' · '), unsent ? h('span.tag', null, ' · Not in Health') : null));
 }
 function home() {
-  const pre = S.set.presets || [];
   return h('main.page', null, h('div.top', null, h('h1', null, show(Date.now(), TZ(), { weekday: 'long' }), h('small', null, show(Date.now(), TZ(), { day: 'numeric', month: 'long' }))), h('button.round', { 'aria-label': 'Settings', onclick: () => { S.tab = 'settings'; render(); scrollTo(0, 0); } }, svg('M4 8h10M18 8h2M4 16h2M10 16h10', '<circle cx="16" cy="8" r="2"/><circle cx="8" cy="16" r="2"/>'))),
     !S.entries.length && !S.timers.length ? h('p.card', null, 'You are signed in. Your history has not been attached to this account yet.') : null,
     S.open.map(openCard), endCard(), dueCards(), timerCard(), planCard(), yearCard(), syncCard(),
-    pre.length ? [h('h2', null, 'Quick log'), h('div.presets', null, pre.map(p => h('button.preset', { onclick: () => openEntry(null, p) }, p.name)))] : null,
     S.entries.length ? [h('h2', null, 'Latest'), h('div.list', null, S.entries.slice(0, 4).map(item))] : null);
 }
 function history_() {
@@ -390,9 +388,6 @@ function settings() {
     window.PublicKeyCredential ? h('button.sw', { style: 'margin-top:0', 'aria-pressed': String(!!face), onclick: () => face ? (store.set('face', null), render()) : faceOn() }, 'Ask for Face ID when opened', h('i')) : null,
     h('p.dim.small', null, 'The screen is always covered when you switch apps.'),
     h('h2', null, 'Watch buttons'), watchBox(),
-    h('h2', null, 'Quick log buttons'),
-    (S.set.presets || []).map((p, i) => h('div.top', { style: 'margin:0' }, p.name, h('button.link', { onclick: () => { const x = S.set.presets.splice(i, 1); saveSettings(); render(); toast(`Removed ${x[0].name}`); } }, 'Remove'))),
-    h('p.dim.small', null, 'To add one, log something and tap "Save as a quick button" before saving.'),
     h('h2', null, 'Saved places'),
     (S.set.places || []).map((p, i) => h('div.top', { style: 'margin:0;gap:12px' }, h('div', null, p.name, h('div.dim.small', null, p.address || '', p.lat == null ? ' (spot not learned yet)' : '')), h('button.link', { onclick: () => { S.set.places.splice(i, 1); saveSettings(); render(); } }, 'Remove'))),
     h('h2', null, 'Your data'),
@@ -605,10 +600,9 @@ function filmStats() {
 }
 
 /* ---------- log or edit an entry ---------- */
-function openEntry(e, preset, draft) {
+function openEntry(e, draft) {
   const isNew = !e, tz = e?.tz || draft?.tz || TZ();
   const v = draft ? { ...draft } : e ? structuredClone(e) : { list_a: [], list_b: [], list_c: [], list_d: [], list_e: [], list_f: [], list_g: [], count_a: 0, count_b: 0, minutes: null, started_by: null, film_night: false, film: '', notes: '', place_name: '', address: '', lat: null, lng: null };
-  if (preset) { const { name, ...p } = structuredClone(preset); Object.assign(v, p); if (v.film_night && S.set.filmTag && !v.list_f.includes(S.set.filmTag)) v.list_f = [...v.list_f, S.set.filmTag]; }
   v.tz = tz;
   if (isNew && !draft) v.start = wall(new Date(Date.now() - (v.minutes || 0) * 6e4).toISOString(), tz); else if (!isNew) v.start = wall(e.started_at, tz);
   let touchedStart = !!draft || !isNew;
@@ -641,16 +635,15 @@ function openEntry(e, preset, draft) {
   const placeBox = h('div.f', null, h('span', null, 'Location'), h('div.chips', { style: 'margin-bottom:10px' }, (S.set.places || []).map(p => h('button.chip', { type: 'button', onclick: () => { setPlace({ place_name: p.name, address: p.address || '', lat: p.lat ?? spot?.lat ?? null, lng: p.lng ?? spot?.lng ?? null }); note.textContent = ''; } }, p.name)), h('button.chip.new', { type: 'button', onclick: () => locate() }, 'Where I am')), pn, pa, note);
   const notes = h('textarea', { id: 'notes', oninput: x => { v.notes = x.target.value; keep(); } }); notes.value = v.notes || '';
 
-  const asPreset = h('button.link', { type: 'button', onclick: () => { const i = h('input', { type: 'text', id: 'pname', placeholder: 'Name this button, then return', enterkeyhint: 'done', onkeydown: x => { if (x.key === 'Enter') { x.preventDefault(); const name = i.value.trim(); if (!name) return; (S.set.presets ||= []).push({ name, minutes: v.minutes, list_a: v.list_a, list_b: v.list_b, list_c: v.list_c, list_d: v.list_d, list_f: v.list_f, film_night: v.film_night }); saveSettings(); i.replaceWith(h('p.dim', null, `Added "${name}".`)); } } }); asPreset.replaceWith(i); i.focus(); } }, 'Save as a quick button');
 
-  sheet(isNew ? preset?.name || 'Log' : show(e.started_at, tz, { day: 'numeric', month: 'long', year: 'numeric' }), [
+  sheet(isNew ? 'Log' : show(e.started_at, tz, { day: 'numeric', month: 'long', year: 'numeric' }), [
     h('div.row', null, h('label.f', { style: 'flex:2.3;margin-top:0' }, h('span', null, 'Started'), start_), h('label.f', { style: 'margin-top:0' }, h('span', null, 'Length'), mins)),
     tz !== TZ() ? h('p.dim.small', null, `Times are for ${tz.split('/')[1].replace('_', ' ')}.`) : null,
     chips('list_a', 8),
     h('div.f', null, h('span', null, label('by')), seg('started_by', [[label('them'), label('them')], [label('me'), label('me')]])),
     h('div.row.f', null, step('count_b', `${label('them')}: ${label('count')}`), step('count_a', `${label('me')}: ${label('count')}`)),
     chips('list_c', 6), seen_, v.list_g?.length ? chips('list_g', 8) : null, filmSw, filmBox, chips('list_d', 5), chips('list_b', 8), chips('list_e', 5), placeBox,
-    h('label.f', null, h('span', null, 'Notes'), notes), err, asPreset,
+    h('label.f', null, h('span', null, 'Notes'), notes), err,
     isNew ? null : [e.state ? null : healthLink(e), del(async () => { const { error } = await db.from('entries').delete().eq('id', e.id); if (error) return toast('Could not delete it.'); S.entries = S.entries.filter(x => x.id !== e.id); S.open = S.open.filter(x => x.id !== e.id); closeSheet(); render(); toast('Deleted'); })]
   ], async () => {
     if (!v.start) return void (err.textContent = 'Add a start time.');
@@ -739,6 +732,6 @@ async function start() {
   app.replaceChildren(h('main.page', { style: 'padding-top:40vh;text-align:center' }, h('p.dim', null, 'Loading…')));
   try { await load(); } catch { app.replaceChildren(h('main.page', { style: 'padding-top:35vh;text-align:center' }, h('p', null, 'Could not load. Check your connection.'), h('button.btn', { onclick: start }, 'Try again'))); return; }
   render();
-  const d = store.get('draft'); if (d?.start) { openEntry(null, null, d); toast('Picked up where you left off'); }
+  const d = store.get('draft'); if (d?.start) { openEntry(null, d); toast('Picked up where you left off'); }
 }
 start();

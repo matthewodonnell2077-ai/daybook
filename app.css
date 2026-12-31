@@ -64,8 +64,6 @@ h2{font-size:22px;line-height:1.2;margin:38px 4px 12px;font-weight:700;letter-sp
 .chip{min-height:44px;padding:9px 17px;border-radius:99px;background:var(--card2);font-size:16px;font-weight:500}
 .chip[aria-pressed=true]{background:var(--ink);color:#000;font-weight:600}
 .chip.new{background:none;box-shadow:inset 0 0 0 1px #4a4a50;color:var(--dim)}
-.presets{display:flex;gap:10px;overflow-x:auto;margin:0 -18px;padding:0 18px;scrollbar-width:none}.presets::-webkit-scrollbar{display:none}
-.preset{flex:none;background:var(--card);border-radius:99px;padding:14px 22px;font-weight:600;min-height:50px;white-space:nowrap}
 .seg{display:flex;background:var(--card);border-radius:99px;padding:4px;gap:2px}.seg button{flex:1;min-height:44px;border-radius:99px;font-weight:600;color:var(--dim)}
 .seg button[aria-pressed=true]{background:#3a3a3f;color:var(--ink)}
 .step{display:flex;align-items:center;justify-content:space-between;background:var(--card);border-radius:99px;padding:5px}

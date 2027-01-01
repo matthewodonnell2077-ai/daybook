@@ -594,12 +594,13 @@ const needsOther = p => p.who === 'ff' || p.who === 'group';
 const canNow = p => p.who === 'group' ? partnersOn().length >= 2 : p.who === 'ff' ? womenOn().length > 0 : !amLocked() || p.who === 'oral_her' || p.who === 'solo_her' || (menOn().length > 0 && p.who !== 'solo_him');
 function usage() { const m = new Map(); for (const e of S.entries) for (const x of e.list_b || []) { const k = pkey(x), o = m.get(k) || { n: 0, last: '' }; o.n++; if (e.started_at > o.last) o.last = e.started_at; m.set(k, o); } return m; }
 async function signPics(list) {
-  const paths = list.filter(p => p.pic).map(p => p.pic); if (!paths.length || !db.storage) return;
+  const paths = list.filter(p => p.pic && !p.pic.startsWith('data:')).map(p => p.pic); if (!paths.length || !db.storage) return;
   const { data } = await db.storage.from('pics').createSignedUrls(paths, 6 * 3600).catch(() => ({}));
   for (const x of data || []) if (x.signedUrl) S.pics[x.path] = x.signedUrl;
   document.querySelectorAll('[data-pic]').forEach(el => { const u = S.pics[el.dataset.pic]; if (u && el.tagName === 'IMG' && el.src !== u) el.src = u; });
 }
-const picNode = (p, big) => { const u = p.pic && S.pics[p.pic]; return u ? h('img.pic' + (big ? '.big' : ''), { src: u, alt: '', 'data-pic': p.pic }) : h('span.pic.none' + (big ? '.big' : ''), { 'aria-hidden': 'true' }, (p.name || '?').replace(/^the /i, '').slice(0, 1).toUpperCase()); };
+const picUrl = p => p.pic?.startsWith('data:') ? p.pic : p.pic && S.pics[p.pic];
+const picNode = (p, big) => { const u = picUrl(p); return u ? h('img.pic' + (big ? '.big' : ''), { src: u, alt: '', 'data-pic': p.pic }) : h('span.pic.none' + (big ? '.big' : ''), { 'aria-hidden': 'true' }, (p.name || '?').replace(/^the /i, '').slice(0, 1).toUpperCase()); };
 async function shrink(file, max = 900) {
   const img = await createImageBitmap(file), k = Math.min(1, max / Math.max(img.width, img.height)), c = document.createElement('canvas');
   c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
@@ -642,8 +643,8 @@ async function sharePos(p) {
   const W = 1080, H = 1350, c = document.createElement('canvas'), x = c.getContext('2d'), F = '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
   c.width = W; c.height = H; x.fillStyle = '#000'; x.fillRect(0, 0, W, H);
   const wrap = (t, size, weight, color, y, max, lh) => { x.font = `${weight} ${size}px ${F}`; x.fillStyle = color; let line = '', n = 0; for (const w of (t || '').split(/\s+/)) { const tryL = line ? line + ' ' + w : w; if (x.measureText(tryL).width > W - 180 && line) { x.fillText(line, 90, y); y += lh; line = w; if (++n >= max - 1) break; } else line = tryL; } if (line) { x.fillText(line, 90, y); y += lh; } return y; };
-  let y = 200, img = null; const u = p.pic && S.pics[p.pic];
-  if (u) img = await new Promise(ok => { const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => ok(i); i.onerror = () => ok(null); i.src = u; });
+  let y = 200, img = null; const u = picUrl(p);
+  if (u) img = await new Promise(ok => { const i = new Image(); if (!u.startsWith('data:')) i.crossOrigin = 'anonymous'; i.onload = () => ok(i); i.onerror = () => ok(null); i.src = u; });
   if (img) { const s = 620, k = Math.max(s / img.width, s / img.height); x.save(); x.beginPath(); x.roundRect((W - s) / 2, 110, s, s, 60); x.clip(); x.drawImage(img, (W - img.width * k) / 2, 110 + (s - img.height * k) / 2, img.width * k, img.height * k); x.restore(); y = 860; }
   else { x.strokeStyle = '#ff4f7b'; x.lineWidth = 14; x.lineCap = 'round'; for (let i = 0; i < 24; i++) { const a = i / 24 * Math.PI * 2, r1 = 130, r2 = 130 + (i % 3 ? 26 : 44); x.globalAlpha = i < 4 ? .35 : 1; x.beginPath(); x.moveTo(W - 250 + r1 * Math.sin(a), 330 - r1 * Math.cos(a)); x.lineTo(W - 250 + r2 * Math.sin(a), 330 - r2 * Math.cos(a)); x.stroke(); } x.globalAlpha = 1; y = 640; }
   y = wrap(forOther(p) ? `One for you and ${withWho(p)}?` : 'Try this one?', 46, 600, '#ff4f7b', y, 1, 70) + 30;

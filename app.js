@@ -8,8 +8,8 @@ const TZ = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 const store = { get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } }, set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
 
 const S = { user: null, entries: [], open: [], timers: [], plans: [], films: [], early: false, key: null, links: null, set: {}, tab: 'home', sheet: null, limit: 40, q: '' };
-const LISTS = ['list_a', 'list_c', 'list_d', 'list_b', 'list_e', 'list_f', 'list_g'];
-const label = k => S.set.labels?.[k] || { timer: 'Timer', me: 'Me', them: 'Them', count: 'Count', list_a: 'What', list_b: 'More detail', list_c: 'Extras', list_d: 'Where', list_e: 'Finish', list_f: 'Watched', list_g: 'Tags', by: 'Started by', film: 'Film night', health: 'Daybook Health' }[k] || k;
+const LISTS = ['list_a', 'list_c', 'list_d', 'list_b', 'list_e', 'list_f', 'list_g', 'list_h'];
+const label = k => S.set.labels?.[k] || { timer: 'Timer', me: 'Me', them: 'Them', count: 'Count', list_a: 'What', list_b: 'More detail', list_c: 'Extras', list_d: 'Where', list_e: 'Finish', list_f: 'Watched', list_g: 'Tags', list_h: 'Wearing', by: 'Started by', film: 'Film night', health: 'Daybook Health' }[k] || k;
 
 /* ---------- small helpers ---------- */
 function h(tag, props, ...kids) {
@@ -561,8 +561,21 @@ function trendsPage() {
   return h('main.page', null, h('div.top', null, h('h1', null, 'Trends')), h('p.dim', { style: 'margin:-10px 4px 0' }, 'Your last 90 days against the year before them.'),
     rows.length ? [grp('Changing', rows.filter(m => m.dir)), grp('Steady', rows.filter(m => !m.dir))] : h('p.card', null, 'Trends show once there are 60 logged days on each side.'),
     pj.length ? [h('h2', null, `Where ${y} is heading`), h('div.card.trs', null, pj)] : null,
+    wornStats(),
     h('h2', null, 'Through the year'), h('div.chips', { style: 'margin-bottom:12px' }, Object.entries(CHARTS()).map(([k, [n]]) => h('button.chip', { type: 'button', 'aria-pressed': String((S.chart || 'sessions') === k), onclick: () => { S.chart = k; render(); } }, n))), yearChart(),
     S.entries.length ? [h('h2', null, 'Year on year'), yearTable(), h('p.dim.small', null, `${S.set.loggedNote || ''} Weekly figures only count logged days. A dash means under two weeks so far.`.trim())] : null);
+}
+
+/* which of these was worn when they started it, against when I did */
+function wornRows() {
+  const by = new Map();
+  for (const e of S.entries) for (const x of e.list_h || []) { const r = by.get(x) || { item: x, them: 0, me: 0 }; if (e.started_by === label('them')) r.them++; else if (e.started_by === label('me')) r.me++; by.set(x, r); }
+  return [...by.values()].filter(r => r.them + r.me).sort((a, b) => b.them - a.them || a.me - b.me);
+}
+function wornStats() {
+  const rows = wornRows(), n = sum(rows.map(r => r.them)); if (!rows.length) return null;
+  return [h('h2', null, `${label('list_h')} and ${label('them')}`), h('div.card.trs', null, rows.map(r => h('div.tr', null, h('b', null, r.item), h('div.v', null, h('strong', null, r.them), h('span.dim', null, `started by ${label('them')}${n ? `, ${Math.round(100 * r.them / n)}%` : ''}`)), h('div.cmp', { 'aria-hidden': 'true' }, h('i', { style: `width:${100 * r.them / Math.max(1, rows[0].them)}%` })), h('div.dim.small', null, `${r.me} started by ${label('me')}`))),
+    h('div.dim.small', null, n < 30 ? `${plural(n, 'start')} by ${label('them')} so far. Too few to call a favourite before about 30.` : 'This assumes you wear each one about as often as the others.'))];
 }
 
 /* films come from the guide app: picking one brings its genres and stars along */
@@ -602,7 +615,7 @@ function filmStats() {
 /* ---------- log or edit an entry ---------- */
 function openEntry(e, draft) {
   const isNew = !e, tz = e?.tz || draft?.tz || TZ();
-  const v = draft ? { ...draft } : e ? structuredClone(e) : { list_a: [], list_b: [], list_c: [], list_d: [], list_e: [], list_f: [], list_g: [], count_a: 0, count_b: 0, minutes: null, started_by: null, film_night: false, film: '', notes: '', place_name: '', address: '', lat: null, lng: null };
+  const v = draft ? { ...draft } : e ? structuredClone(e) : { list_a: [], list_b: [], list_c: [], list_d: [], list_e: [], list_f: [], list_g: [], list_h: [], count_a: 0, count_b: 0, minutes: null, started_by: null, film_night: false, film: '', notes: '', place_name: '', address: '', lat: null, lng: null };
   v.tz = tz;
   if (isNew && !draft) v.start = wall(new Date(Date.now() - (v.minutes || 0) * 6e4).toISOString(), tz); else if (!isNew) v.start = wall(e.started_at, tz);
   let touchedStart = !!draft || !isNew;
@@ -613,13 +626,13 @@ function openEntry(e, draft) {
   const mins = h('input', { type: 'number', id: 'mins', inputmode: 'numeric', min: 0, max: 1440, placeholder: 'Minutes', value: v.minutes ?? '', oninput: x => { v.minutes = x.target.value === '' ? null : Math.max(0, Math.round(+x.target.value)); if (!touchedStart) start_.value = v.start = wall(new Date(Date.now() - (v.minutes || 0) * 6e4).toISOString(), tz); keep(); } });
   const seg = (k, opts) => { const w = h('div.seg', { role: 'group' }), draw = () => w.replaceChildren(...opts.map(([val, t]) => h('button', { type: 'button', 'aria-pressed': String(v[k] === val), onclick: () => { v[k] = v[k] === val ? null : val; keep(); draw(); } }, t))); draw(); return w; };
   const step = (k, name) => { const n = h('b', { 'aria-live': 'polite' }, v[k]), set = d => { v[k] = Math.max(0, Math.min(50, v[k] + d)); n.textContent = v[k]; keep(); }; return h('div', null, h('span.lab', null, name), h('div.step', null, h('button', { type: 'button', 'aria-label': `Less, ${name}`, onclick: () => set(-1) }, '−'), n, h('button', { type: 'button', 'aria-label': `More, ${name}`, onclick: () => set(1) }, '+'))); };
-  const chips = (k, first) => {
+  const chips = (k, first, one) => {
     const wrap = h('div.chips'); let open = false;
     const draw = () => {
       const o = options(k), on = (v[k] ||= []), list = open ? [...new Set([...on, ...o])] : [...new Set([...on, ...o.slice(0, first)])].sort((a, b) => o.indexOf(a) - o.indexOf(b));
-      wrap.replaceChildren(...list.map(x => h('button.chip', { type: 'button', 'aria-pressed': String(on.includes(x)), onclick: () => { v[k] = on.includes(x) ? on.filter(y => y !== x) : [...on, x]; keep(); draw(); } }, x)),
+      wrap.replaceChildren(...list.map(x => h('button.chip', { type: 'button', 'aria-pressed': String(on.includes(x)), onclick: () => { v[k] = on.includes(x) ? on.filter(y => y !== x) : one ? [x] : [...on, x]; keep(); draw(); } }, x)),
         ...(o.length > first ? [h('button.chip.new', { type: 'button', onclick: () => { open = !open; draw(); } }, open ? 'Show fewer' : `All ${o.length}`)] : []),
-        h('button.chip.new', { type: 'button', onclick: ev => { const i = h('input', { type: 'text', 'aria-label': 'New option', placeholder: 'Type it, then return', enterkeyhint: 'done', onkeydown: y => { if (y.key === 'Enter') { y.preventDefault(); i.blur(); } }, onblur: () => { const t = i.value.trim(); if (t) { const same = o.find(z => z.toLowerCase() === t.toLowerCase()) || t; if (!o.includes(same)) { ((S.set.extra ||= {})[k] ||= []).push(same); saveSettings(); } if (!v[k].includes(same)) v[k] = [...v[k], same]; keep(); } draw(); } }); ev.currentTarget.replaceWith(i); i.focus(); } }, '+ New'));
+        h('button.chip.new', { type: 'button', onclick: ev => { const i = h('input', { type: 'text', 'aria-label': 'New option', placeholder: 'Type it, then return', enterkeyhint: 'done', onkeydown: y => { if (y.key === 'Enter') { y.preventDefault(); i.blur(); } }, onblur: () => { const t = i.value.trim(); if (t) { const same = o.find(z => z.toLowerCase() === t.toLowerCase()) || t; if (!o.includes(same)) { ((S.set.extra ||= {})[k] ||= []).push(same); saveSettings(); } if (!v[k].includes(same)) v[k] = one ? [same] : [...v[k], same]; keep(); } draw(); } }); ev.currentTarget.replaceWith(i); i.focus(); } }, '+ New'));
     };
     draw(); return h('div.f', null, h('span', null, label(k)), wrap);
   };
@@ -642,7 +655,7 @@ function openEntry(e, draft) {
     chips('list_a', 8),
     h('div.f', null, h('span', null, label('by')), seg('started_by', [[label('them'), label('them')], [label('me'), label('me')]])),
     h('div.row.f', null, step('count_b', `${label('them')}: ${label('count')}`), step('count_a', `${label('me')}: ${label('count')}`)),
-    chips('list_c', 6), seen_, v.list_g?.length ? chips('list_g', 8) : null, filmSw, filmBox, chips('list_d', 5), chips('list_b', 8), chips('list_e', 5), placeBox,
+    S.set.labels?.list_h ? chips('list_h', 5, true) : null, chips('list_c', 6), seen_, v.list_g?.length ? chips('list_g', 8) : null, filmSw, filmBox, chips('list_d', 5), chips('list_b', 8), chips('list_e', 5), placeBox,
     h('label.f', null, h('span', null, 'Notes'), notes), err,
     isNew ? null : [e.state ? null : healthLink(e), del(async () => { const { error } = await db.from('entries').delete().eq('id', e.id); if (error) return toast('Could not delete it.'); S.entries = S.entries.filter(x => x.id !== e.id); S.open = S.open.filter(x => x.id !== e.id); closeSheet(); render(); toast('Deleted'); })]
   ], async () => {
@@ -651,7 +664,7 @@ function openEntry(e, draft) {
     const at = fromWall(v.start, tz);
     if (new Date(at) > Date.now() + 6e4) return void (err.textContent = 'That start time is in the future.');
     const uniq = k => [...new Set(v[k] || [])];
-    const row = { state: null, started_at: at, tz, minutes: v.minutes, started_by: v.started_by, count_a: v.count_a, count_b: v.count_b, list_a: uniq('list_a'), list_b: uniq('list_b'), list_c: uniq('list_c'), list_d: uniq('list_d'), list_e: uniq('list_e'), list_f: uniq('list_f'), list_g: uniq('list_g'), film_night: !!v.film_night, film: v.film_night && v.film?.trim() || null, notes: v.notes?.trim() || null, place_name: v.place_name?.trim() || null, address: v.address?.trim() || null, lat: v.lat ?? null, lng: v.lng ?? null };
+    const row = { state: null, started_at: at, tz, minutes: v.minutes, started_by: v.started_by, count_a: v.count_a, count_b: v.count_b, list_a: uniq('list_a'), list_b: uniq('list_b'), list_c: uniq('list_c'), list_d: uniq('list_d'), list_e: uniq('list_e'), list_f: uniq('list_f'), list_g: uniq('list_g'), list_h: uniq('list_h'), film_night: !!v.film_night, film: v.film_night && v.film?.trim() || null, notes: v.notes?.trim() || null, place_name: v.place_name?.trim() || null, address: v.address?.trim() || null, lat: v.lat ?? null, lng: v.lng ?? null };
     const { data, error } = isNew ? await db.from('entries').insert(row).select().single() : await db.from('entries').update(row).eq('id', e.id).select().single();
     if (error) return void (err.textContent = 'Did not save. Nothing is lost: check your connection and tap Save again.');
     S.entries = [data, ...S.entries.filter(x => x.id !== data.id)].sort((a, b) => a.started_at < b.started_at ? 1 : -1);

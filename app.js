@@ -786,7 +786,7 @@ function featCard() {
     h('div.acts', null, h('button.btn', { onclick: skip }, 'Skip'), h('button.btn.go', { onclick: () => sharePos(p) }, `Send to ${label('them')}`)));
 }
 function openPos(p) {
-  const u = usage().get(pkey(p.name)), box = h('div'), draw = () => box.replaceChildren(...[p.pic ? h('div.hero', { style: 'margin:0 0 18px' }, picNode(p, true)) : null, h('p.dim', { style: 'margin:0 4px' }, p.grp), h('p', { style: 'margin:10px 4px 0' }, p.about || ''), h('p.dim.small', { style: 'margin:12px 4px 0' }, u ? `Done ${plural(u.n, 'time')}, last on ${show(u.last, TZ(), { day: 'numeric', month: 'long', year: 'numeric' })}.` : 'Not tried yet.'), picButton(p, draw),
+  const u = usage().get(pkey(p.name)), box = h('div'), draw = () => box.replaceChildren(...[p.pic ? h('div.hero', { style: 'margin:0 0 18px' }, picNode(p, true)) : null, h('p.dim', { style: 'margin:0 4px' }, p.grp), h('p', { style: 'margin:10px 4px 0' }, p.about || ''), h('p.dim.small', { style: 'margin:12px 4px 0' }, u ? `Done ${plural(u.n, 'time')}, last on ${show(u.last, TZ(), { day: 'numeric', month: 'long', year: 'numeric' })}.` : 'Not tried yet.'),
     h('button.btn.go', { type: 'button', style: 'margin-top:12px', onclick: () => sharePos(p) }, `Send to ${label('them')}`)].filter(Boolean));
   draw(); sheet(p.name, [box], closeSheet, closeSheet, 'Done');
 }
@@ -828,7 +828,7 @@ function posPicker(chosen, done) {
     return h('div.prow', null, h('div.pline', null,
       h('button.pick', { type: 'button', 'aria-pressed': String(on), onclick: () => { sel = on ? sel.filter(x => pkey(x) !== pkey(p.name)) : [...sel, p.name]; draw(); } }, picNode(p), h('span.pt', null, h('b', null, p.name), h('span.dim', null, n ? `${n}×` : 'Not tried yet')), h('span.tick', { 'aria-hidden': 'true' }, on ? svg('M5 12.5l4.5 4.5L19 7') : null)),
       h('button.info', { type: 'button', 'aria-label': `About ${p.name}`, 'aria-expanded': String(isOpen), onclick: () => { open = isOpen ? null : p.id; draw(); } }, svg('M12 11v6M12 7.5v.01', '<circle cx="12" cy="12" r="9"/>'))),
-      isOpen ? h('div.pabout', null, h('p', null, p.about || 'No description yet.'), p.id.startsWith('x:') ? null : picButton(p, draw)) : null); };
+      isOpen ? h('div.pabout', null, h('p', null, p.about || 'No description yet.'), p.id.startsWith('x:') || p.pic ? null : picButton(p, draw)) : null); };
   const form = () => { const name = h('input', { type: 'text', id: 'pnm', placeholder: 'Name' }), about = h('textarea', { id: 'pab', placeholder: 'How it works, in a line or two' }), err = h('p.err', { role: 'alert' }), file = h('input', { type: 'file', accept: 'image/*', id: 'ppic' });
     let grp = tab === 'Recent' || tab === 'Other' ? groups.find(g => g !== 'Recent' && g !== 'Other') || 'Mine' : tab, who = 'both';
     const gbox = h('div.chips'), gd = () => gbox.replaceChildren(...[...new Set([...groups.filter(g => g !== 'Recent' && g !== 'Other'), grp])].map(g => h('button.chip', { type: 'button', 'aria-pressed': String(g === grp), onclick: () => { grp = g; gd(); } }, g)), h('button.chip.new', { type: 'button', onclick: ev => { const i = h('input', { type: 'text', placeholder: 'New group, then return', onkeydown: y => { if (y.key === 'Enter') { y.preventDefault(); i.blur(); } }, onblur: () => { if (i.value.trim()) grp = i.value.trim().slice(0, 40); gd(); } }); ev.currentTarget.replaceWith(i); i.focus(); } }, '+ New')); gd();

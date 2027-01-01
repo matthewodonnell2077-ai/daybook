@@ -767,31 +767,30 @@ async function setPic(p, file) {
 }
 const picButton = (p, after) => { const f = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: async () => { if (f.files[0] && await setPic(p, f.files[0])) { toast('Picture saved'); after?.(); } } }); return h('span', null, f, h('button.btn', { type: 'button', style: 'margin-top:12px', onclick: () => f.click() }, p.pic ? 'Change picture' : 'Add a picture')); };
 
-/* one position you have not done yet; it stays until you do it or skip it */
+/* one position you have not done yet. It stays until you do it, skip it, can't do it right now, or 30 days pass.
+   Skipped ones wait until "Start again"; ones that moved on for the other reasons go back into the pool. */
 function featured() {
-  const u = usage(), skip = new Set(S.set.posSkip || []), seed = S.set.posSeed || 7;
-  const pool = S.pos.filter(p => !u.has(pkey(p.name)) && canNow(p)), live = pool.filter(p => !skip.has(p.id));
-  const score = p => { let x = seed >>> 0; for (const c of p.id) x = Math.imul(x ^ c.charCodeAt(0), 16777619) >>> 0; return x; };
-  return { p: live.sort((a, b) => score(a) - score(b))[0], pool };
+  const u = usage(), skip = new Set(S.set.posSkip || []), pool = S.pos.filter(p => !u.has(pkey(p.name)) && canNow(p)), live = pool.filter(p => !skip.has(p.id));
+  const sh = S.set.posShown, cur = sh && live.find(p => p.id === sh.id && Date.now() - sh.since <= 30 * 864e5);
+  return { p: cur || null, pool, live };
+}
+/* pick a new one at random: first a random group, then a random position in it, so one big group doesn't crowd out the rest */
+function rotateFeatured() {
+  const { p, live } = featured(); if (p || !live.length) return;
+  const recent = S.set.posRecent || [], fresh = live.filter(x => !recent.includes(x.id)), from = fresh.length ? fresh : live;
+  const groups = [...new Set(from.map(x => x.grp))], g = groups[Math.floor(Math.random() * groups.length)], inG = from.filter(x => x.grp === g), pick = inG[Math.floor(Math.random() * inG.length)];
+  if (S.set.posShown?.id) S.set.posRecent = [S.set.posShown.id, ...recent.filter(x => x !== S.set.posShown.id)].slice(0, 12);
+  S.set.posShown = { id: pick.id, since: Date.now() }; saveSettings();
 }
 const withWho = p => p.who === 'group' ? partnersOn().slice(0, 2).map(x => x.name).join(' and ') : p.who === 'ff' ? womenOn()[0]?.name : menOn()[0]?.name;
 const forOther = p => (needsOther(p) || amLocked() && needsMe(p)) && !!withWho(p);
 const forWho = p => forOther(p) ? `For ${label('them')}, ${withWho(p)}` : 'Not tried yet';
-/* the featured one moves on if it cannot be done now (say, once locked) or has sat for 30 days untried and unskipped */
-function rotateFeatured() {
-  const sh = S.set.posShown, skip = S.set.posSkip ||= [], u = usage(); let changed = false;
-  const old = sh && S.pos.find(x => x.id === sh.id);
-  if (old && !u.has(pkey(old.name)) && !skip.includes(old.id) && (!canNow(old) || Date.now() - sh.since > 30 * 864e5)) { skip.push(old.id); S.set.posShown = null; changed = true; }
-  const p = featured().p;
-  if (p && S.set.posShown?.id !== p.id) { S.set.posShown = { id: p.id, since: Date.now() }; changed = true; }
-  if (changed) saveSettings();
-}
 function featCard() {
   if (!S.pos.length) return null;
   rotateFeatured();
   const { p, pool } = featured();
-  if (!p) return pool.length ? h('section.card.feat', null, h('b', null, `You have skipped all ${pool.length} you can do right now.`), h('button.btn', { style: 'margin-top:14px', onclick: () => { S.set.posSkip = []; S.set.posSeed = (S.set.posSeed || 7) + 1; saveSettings(); render(); } }, 'Start again')) : null;
-  const skip = () => { (S.set.posSkip ||= []).push(p.id); saveSettings(); render(); toast(`Skipped ${p.name}`); };
+  if (!p) return pool.length ? h('section.card.feat', null, h('b', null, `You have skipped all ${pool.length} you can do right now.`), h('button.btn', { style: 'margin-top:14px', onclick: () => { S.set.posSkip = []; S.set.posShown = null; saveSettings(); render(); } }, 'Start again')) : null;
+  const skip = () => { (S.set.posSkip ||= []).push(p.id); S.set.posShown = null; rotateFeatured(); saveSettings(); render(); toast(`Skipped ${p.name}`); };
   return h('section.card.feat', null, h('button.fhead', { onclick: () => openPos(p) }, picNode(p, true), h('div', null, h('div.dim.small', null, forWho(p)), h('b', null, p.name), h('p.dim', null, p.about || ''))),
     h('div.acts', null, h('button.btn', { onclick: skip }, 'Skip'), h('button.btn.go', { onclick: () => sharePos(p) }, `Send to ${label('them')}`)));
 }

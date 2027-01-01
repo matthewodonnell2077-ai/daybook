@@ -196,22 +196,25 @@ function dial(inner, frac, go) {
     o += `<path d="M${at(a, 118)}L${at(a, now ? 152 : r1)}" stroke="${now ? '#fff' : i < n || !p ? '#45454b' : '#ff4f7b'}" stroke-width="${p ? 5 : 2.5}" stroke-linecap="round"/>`;
   }
   /* dots at their day: amber = planned events, blue = asks, purple = themed days; grey once done or past. Tap one to open it. */
-  const btns = [], DOT = { plan: '#ffb545', ask: '#7fb2ff', day: '#c48bff' };
+  const btns = [], hits = [], DOT = { plan: '#ffb545', ask: '#7fb2ff', day: '#c48bff' };
   if (p) {
-    const all = [...(p.data.beats || []).map(b => ({ t: kind(b.kind).scored ? 'plan' : 'ask', date: b.date, done: !!b.result || b.date < t, name: kind(b.kind).label, open: () => beatView(p, b) })),
-      ...Object.entries(S.set.days || {}).map(([d, nm]) => ({ t: 'day', date: d, done: d < t, name: nm, open: () => dayView(d, nm) }))];
+    const all = [...(p.data.beats || []).map(b => ({ t: kind(b.kind).scored ? 'plan' : 'ask', date: b.date, done: !!b.result || b.date < t, name: kind(b.kind).label, icon: kind(b.kind).icon || '•', state: b.result ? resName(b.result) : b.date < t ? 'No result' : 'Coming up', open: () => beatView(p, b) })),
+      ...Object.entries(S.set.days || {}).map(([d, nm]) => ({ t: 'day', date: d, done: d < t, name: nm, icon: '🎉', state: d < t ? 'Past' : 'Coming up', open: () => dayView(d, nm) }))];
     const byDay = {}; all.forEach(x => { const i = gap(p.start_on, x.date); if (i >= 0 && i < len) ((byDay[i] ||= {})[x.t] ||= []).push(x); });
     for (const [i, types] of Object.entries(byDay)) {
       /* one dot a day: planned events beat asks, asks beat themed days */
-      const k = ['plan', 'ask', 'day'].find(k => types[k]), xs = types[k], [cx, cy] = at(+i * 360 / len, 157).split(' ').map(Number), done = xs.every(x => x.done), x = xs.find(y => !y.done) || xs[0];
+      const k = ['plan', 'ask', 'day'].find(k => types[k]), xs = types[k], every = ['plan', 'ask', 'day'].flatMap(k => types[k] || []), [cx, cy] = at(+i * 360 / len, 157).split(' ').map(Number), done = xs.every(x => x.done), x = xs.find(y => !y.done) || xs[0];
+      const openDay = every.length > 1 ? () => dayAll(x.date, every) : x.open; hits.push({ i: +i, open: openDay });
       o += `<circle cx="${cx}" cy="${cy}" r="3.6" fill="${done ? '#5c5c63' : DOT[k]}"/>`;
-      btns.push(h('button.ddot', { style: `left:${cx / 3.2}%;top:${cy / 3.2}%`, 'aria-label': `${xs.map(y => y.name).join(' and ')}, ${showDay(x.date, { weekday: 'long', day: 'numeric', month: 'long' })}`, onclick: x.open }));
+      btns.push(h('button.ddot', { style: `left:${cx / 3.2}%;top:${cy / 3.2}%`, 'aria-label': `${every.map(y => y.name).join(' and ')}, ${showDay(x.date, { weekday: 'long', day: 'numeric', month: 'long' })}`, onclick: ev => { ev.stopPropagation(); openDay(); } }));
     }
   }
   const R = 102, L = 2 * Math.PI * R;
   o += `<circle cx="${C}" cy="${C}" r="${R}" fill="none" stroke="#222226" stroke-width="4"/>` + (frac ? `<circle cx="${C}" cy="${C}" r="${R}" fill="none" stroke="#46d3bd" stroke-width="4" stroke-linecap="round" stroke-dasharray="${L}" stroke-dashoffset="${L * (1 - Math.max(.004, Math.min(1, frac)))}" transform="rotate(-90 ${C} ${C})"/>` : '');
   const tp = document.createElement('template'); tp.innerHTML = `<svg viewBox="0 0 320 320" aria-hidden="true">${o}</svg>`;
-  return h('div.dial', null, tp.content.firstChild, h('div.face', null, inner), btns);
+  const near = ev => { const b = ev.currentTarget.getBoundingClientRect(), x = (ev.clientX - b.left) / b.width * 320 - 160, y = (ev.clientY - b.top) / b.height * 320 - 160; if (Math.hypot(x, y) < 96 || !hits.length) return;
+    let a = Math.atan2(x, -y) * 180 / Math.PI; if (a < 0) a += 360; const di = a / 360 * len, dist = z => Math.min(Math.abs(z.i - di), len - Math.abs(z.i - di)), best = hits.reduce((m, z) => dist(z) < dist(m) ? z : m); if (dist(best) <= 1.5) best.open(); };
+  return h('div.dial', { onclick: near }, tp.content.firstChild, h('div.face', null, inner), btns);
 }
 const dayLine = () => { const p = plan(); if (!p) return null; const n = gap(p.start_on, today()), lv = p.data.levels?.[n]; return `Day ${n + 1}${lv ? `, ${PL('level').toLowerCase()} ${lv} of 5` : ''}`; };
 function timerCard(full) {
@@ -238,9 +241,13 @@ function beatView(p, b) {
     h('div.list', null, [k.about ? h('div.kv', null, h('span.dim', null, 'What it is'), h('span', null, k.about)) : null, b.note ? h('div.kv', null, h('span.dim', null, 'Note'), h('span', null, b.note)) : null, h('div.kv', null, h('span.dim', null, 'Result'), h('span', null, res))].filter(Boolean))],
     () => openBeat(p, b), closeSheet, 'Edit');
 }
+function dayAll(date, xs) {
+  sheet(showDay(date, { weekday: 'long', day: 'numeric', month: 'long' }), [h('div.list', null, xs.map(x => h('button.nx', { onclick: () => x.open() }, h('span', null, x.icon), h('b', null, x.name), h('span.dim', null, x.state))))], closeSheet, closeSheet, 'Done');
+}
 function dayView(d, nm) {
   const g = gap(today(), d);
-  sheet(`🎉 ${nm}`, [h('p.dim', { style: 'margin:-14px 4px 18px' }, `${showDay(d, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}. ${g === 0 ? 'Today.' : g > 0 ? `In ${plural(g, 'day')}.` : `${plural(-g, 'day')} ago.`}`)], closeSheet, closeSheet, 'Done');
+  const when = `${showDay(d, { weekday: 'long', day: 'numeric', month: 'long' })}. ${g === 0 ? 'Today!' : g > 0 ? `In ${plural(g, 'day')}.` : `${plural(-g, 'day')} ago.`}`;
+  sheet(`🎉 ${nm}`, [h('p.dim', { style: 'margin:-14px 4px 18px' }, when)], () => shareCard({ emoji: '🎉', kicker: g < 0 ? 'Remember this one?' : 'Coming up', title: nm, body: when, file: nm }), closeSheet, `Send to ${label('them')}`);
 }
 /* ---------- the lock tab ---------- */
 /* the lock tab's own picture: the streak as a bar against the record (and target) */
@@ -784,20 +791,23 @@ function openPos(p) {
   draw(); sheet(p.name, [box], closeSheet, closeSheet, 'Done');
 }
 /* a picture card to send from the share sheet */
-async function sharePos(p) {
+async function sharePos(p) { return shareCard({ pic: picUrl(p), kicker: forOther(p) ? `One for you and ${withWho(p)}?` : 'Try this one?', title: p.name, body: p.about, file: p.name }); }
+/* a picture card to send from the share sheet: optional picture (or an emoji), a coloured line, a big title and a few lines of text */
+async function shareCard({ pic, emoji, kicker, title, body, file }) {
   const W = 1080, H = 1350, c = document.createElement('canvas'), x = c.getContext('2d'), F = '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
   c.width = W; c.height = H; x.fillStyle = '#000'; x.fillRect(0, 0, W, H);
   const wrap = (t, size, weight, color, y, max, lh) => { x.font = `${weight} ${size}px ${F}`; x.fillStyle = color; let line = '', n = 0; for (const w of (t || '').split(/\s+/)) { const tryL = line ? line + ' ' + w : w; if (x.measureText(tryL).width > W - 180 && line) { x.fillText(line, 90, y); y += lh; line = w; if (++n >= max - 1) break; } else line = tryL; } if (line) { x.fillText(line, 90, y); y += lh; } return y; };
-  let y = 200, img = null; const u = picUrl(p);
+  let y = 200, img = null; const u = pic;
   if (u) img = await new Promise(ok => { const i = new Image(); if (!u.startsWith('data:')) i.crossOrigin = 'anonymous'; i.onload = () => ok(i); i.onerror = () => ok(null); i.src = u; });
   if (img) { const s = 620, k = Math.max(s / img.width, s / img.height); x.save(); x.beginPath(); x.roundRect((W - s) / 2, 110, s, s, 60); x.clip(); x.drawImage(img, (W - img.width * k) / 2, 110 + (s - img.height * k) / 2, img.width * k, img.height * k); x.restore(); y = 860; }
+  else if (emoji) { x.font = `220px ${F}`; x.textAlign = 'left'; x.textBaseline = 'alphabetic'; x.fillText(emoji, 80, 460); y = 640; }
   else { x.strokeStyle = '#ff4f7b'; x.lineWidth = 14; x.lineCap = 'round'; for (let i = 0; i < 24; i++) { const a = i / 24 * Math.PI * 2, r1 = 130, r2 = 130 + (i % 3 ? 26 : 44); x.globalAlpha = i < 4 ? .35 : 1; x.beginPath(); x.moveTo(W - 250 + r1 * Math.sin(a), 330 - r1 * Math.cos(a)); x.lineTo(W - 250 + r2 * Math.sin(a), 330 - r2 * Math.cos(a)); x.stroke(); } x.globalAlpha = 1; y = 640; }
-  y = wrap(forOther(p) ? `One for you and ${withWho(p)}?` : 'Try this one?', 46, 600, '#ff4f7b', y, 1, 70) + 30;
-  y = wrap(p.name, 104, 700, '#ffffff', y, 3, 118) + 20;
-  wrap(p.about, 46, 400, 'rgba(235,235,245,.72)', y, 6, 64);
+  y = wrap(kicker, 46, 600, '#ff4f7b', y, 1, 70) + 30;
+  y = wrap(title, 104, 700, '#ffffff', y, 3, 118) + 20;
+  wrap(body, 46, 400, 'rgba(235,235,245,.72)', y, 6, 64);
   let blob = await new Promise(ok => { try { c.toBlob(ok, 'image/png'); } catch { ok(null); } });
   if (!blob) return toast('Could not make the card.');
-  const f = new File([blob], `${p.name.replace(/[^\w ]+/g, '').trim() || 'position'}.png`, { type: 'image/png' });
+  const f = new File([blob], `${(file || '').replace(/[^\w ]+/g, '').trim() || 'card'}.png`, { type: 'image/png' });
   if (navigator.canShare?.({ files: [f] })) { try { await navigator.share({ files: [f] }); } catch {} return; }
   const a = h('a', { href: URL.createObjectURL(f), download: f.name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5e3);
 }

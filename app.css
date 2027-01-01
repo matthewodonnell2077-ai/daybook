@@ -48,6 +48,7 @@ h2{font-size:22px;line-height:1.2;margin:38px 4px 12px;font-weight:700;letter-sp
 .slab{display:flex;justify-content:space-between;gap:10px;font-size:13px;color:var(--dim);margin-top:10px}.slab .t{color:var(--c)}
 .weeks{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;margin-top:22px}.weeks i{aspect-ratio:1;border-radius:7px;background:color-mix(in srgb,var(--b) calc(var(--v,0)*100%),var(--card2))}.weeks i.now{box-shadow:0 0 0 2px var(--ink)}
 .wlab{display:flex;justify-content:space-between;font-size:13px;color:var(--dim);margin-top:8px}
+.dkey{display:flex;gap:14px;justify-content:center;font-size:13px;color:var(--dim);margin-top:2px}.dkey i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:.08em}
 .ddot{position:absolute;width:44px;height:44px;transform:translate(-50%,-50%);border-radius:50%;background:none;padding:0}.ddot:active{background:rgba(255,181,69,.18)}
 /* cards that need something */
 .due,.pend{display:grid;gap:12px;margin-bottom:14px}.due>b,.pend b{font-size:19px;letter-spacing:-.015em}

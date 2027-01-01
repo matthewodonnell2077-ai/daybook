@@ -195,20 +195,26 @@ function dial(inner, frac, go) {
     const a = i * 360 / len, lv = p ? p.data.levels?.[i] || 1 : 1, r1 = 118 + (p ? 5 + lv * 5 : 6), now = i === n;
     o += `<path d="M${at(a, 118)}L${at(a, now ? 152 : r1)}" stroke="${now ? '#fff' : i < n || !p ? '#45454b' : '#ff4f7b'}" stroke-width="${p ? 5 : 2.5}" stroke-linecap="round"/>`;
   }
-  /* planned beats: a dot at their day, amber until done. Tapping a dot opens the event. */
-  const btns = [];
+  /* dots at their day: amber = planned events, blue = asks, purple = themed days; grey once done or past. Tap one to open it. */
+  const btns = [], DOT = { plan: '#ffb545', ask: '#7fb2ff', day: '#c48bff' };
   if (p) {
-    const byDay = {}; (p.data.beats || []).filter(b => kind(b.kind).scored).forEach(b => { const i = gap(p.start_on, b.date); if (i >= 0 && i < len) (byDay[i] ||= []).push(b); });
-    for (const [i, bs] of Object.entries(byDay)) {
-      const a = +i * 360 / len, [cx, cy] = at(a, 157).split(' ').map(Number), done = bs.every(b => b.result), b = bs.find(x => !x.result) || bs[0];
-      o += `<circle cx="${cx}" cy="${cy}" r="3.6" fill="${done ? '#6b6b72' : '#ffb545'}"/>`;
-      btns.push(h('button.ddot', { style: `left:${cx / 3.2}%;top:${cy / 3.2}%`, 'aria-label': `${bs.map(x => kind(x.kind).label).join(' and ')}, ${showDay(b.date, { weekday: 'long', day: 'numeric', month: 'long' })}`, onclick: () => beatView(p, b) }));
+    const all = [...(p.data.beats || []).map(b => ({ t: kind(b.kind).scored ? 'plan' : 'ask', date: b.date, done: !!b.result || b.date < t, name: kind(b.kind).label, open: () => beatView(p, b) })),
+      ...Object.entries(S.set.days || {}).map(([d, nm]) => ({ t: 'day', date: d, done: d < t, name: nm, open: () => dayView(d, nm) }))];
+    const byDay = {}; all.forEach(x => { const i = gap(p.start_on, x.date); if (i >= 0 && i < len) ((byDay[i] ||= {})[x.t] ||= []).push(x); });
+    for (const [i, types] of Object.entries(byDay)) {
+      const ks = ['plan', 'ask', 'day'].filter(k => types[k]);
+      ks.forEach((k, n) => {
+        const xs = types[k], a = (+i + (n - (ks.length - 1) / 2) * 0.32) * 360 / len, [cx, cy] = at(a, 157).split(' ').map(Number), done = xs.every(x => x.done), x = xs.find(y => !y.done) || xs[0];
+        o += `<circle cx="${cx}" cy="${cy}" r="3.6" fill="${done ? '#5c5c63' : DOT[k]}"/>`;
+        btns.push(h('button.ddot', { style: `left:${cx / 3.2}%;top:${cy / 3.2}%`, 'aria-label': `${xs.map(y => y.name).join(' and ')}, ${showDay(x.date, { weekday: 'long', day: 'numeric', month: 'long' })}`, onclick: x.open }));
+      });
     }
   }
   const R = 102, L = 2 * Math.PI * R;
   o += `<circle cx="${C}" cy="${C}" r="${R}" fill="none" stroke="#222226" stroke-width="4"/>` + (frac ? `<circle cx="${C}" cy="${C}" r="${R}" fill="none" stroke="#46d3bd" stroke-width="4" stroke-linecap="round" stroke-dasharray="${L}" stroke-dashoffset="${L * (1 - Math.max(.004, Math.min(1, frac)))}" transform="rotate(-90 ${C} ${C})"/>` : '');
   const tp = document.createElement('template'); tp.innerHTML = `<svg viewBox="0 0 320 320" aria-hidden="true">${o}</svg>`;
-  return h('div.dial', null, tp.content.firstChild, h('div.face', null, inner), btns);
+  const key = p ? h('div.dkey', { 'aria-hidden': 'true' }, [['plan', 'Plans'], ['ask', 'Asks'], ['day', 'Themed days']].map(([k, n]) => h('span', null, h('i', { style: `background:${DOT[k]}` }), n))) : null;
+  return [h('div.dial', null, tp.content.firstChild, h('div.face', null, inner), btns), key];
 }
 const dayLine = () => { const p = plan(); if (!p) return null; const n = gap(p.start_on, today()), lv = p.data.levels?.[n]; return `Day ${n + 1}${lv ? `, ${PL('level').toLowerCase()} ${lv} of 5` : ''}`; };
 function timerCard(full) {

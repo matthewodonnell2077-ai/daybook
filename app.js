@@ -196,22 +196,21 @@ function dial(inner, frac, go) {
     o += `<path d="M${at(a, 118)}L${at(a, now ? 152 : r1)}" stroke="${now ? '#fff' : i < n || !p ? '#45454b' : '#ff4f7b'}" stroke-width="${p ? 5 : 2.5}" stroke-linecap="round"/>`;
   }
   /* what is planned sits outside the ring as its emoji: beats, asks and themed days. Done or past ones fade. */
-  let marks = '';
+  let marks = ''; const btns = [];
   if (p) {
-    const day = d => gap(p.start_on, d), items = [...(p.data.beats || []).map(b => ({ i: day(b.date), e: kind(b.kind).icon || '•', done: !!b.result || b.date < t })),
-      ...Object.keys(S.set.days || {}).map(d => ({ i: day(d), e: '🎉', done: d < t }))].filter(x => x.i >= 0 && x.i < len);
+    const day = d => gap(p.start_on, d), items = [...(p.data.beats || []).map(b => ({ i: day(b.date), e: kind(b.kind).icon || '•', done: !!b.result || b.date < t, name: kind(b.kind).label, date: b.date, open: () => beatView(p, b) })),
+      ...Object.entries(S.set.days || {}).map(([d, nm]) => ({ i: day(d), e: '🎉', done: d < t, name: nm, date: d, open: () => dayView(d, nm) }))].filter(x => x.i >= 0 && x.i < len);
     /* keep icons apart: each sits at its day unless that would touch the one before, then it moves along the ring */
     const gapDeg = 31 / 176 * 180 / Math.PI, placed = [];
     items.sort((x, y) => x.i - y.i).forEach(x => { let a = x.i * 360 / len; if (placed.length && a - placed.at(-1).a < gapDeg) a = placed.at(-1).a + gapDeg; placed.push({ ...x, a }); });
     if (placed.length > 1) { const over = placed.at(-1).a - (placed[0].a + 360 - gapDeg); if (over > 0) placed.forEach((x, k) => x.a -= over * k / (placed.length - 1)); }
-    for (const x of placed) { const [cx, cy] = at(x.a, 176).split(' ');
-      marks += `<g opacity="${x.done ? .38 : 1}"><circle cx="${cx}" cy="${cy}" r="14.5" fill="#1c1c1f"/><text x="${cx}" y="${cy}" text-anchor="middle" dominant-baseline="central" font-size="16">${x.e.replace(/[<&]/g, '')}</text></g>`; }
+    for (const x of placed) { const [cx, cy] = at(x.a, 176).split(' ').map(Number);
+      btns.push(h('button.dmark' + (x.done ? '.done' : ''), { style: `left:${(cx + 32) / 3.84}%;top:${(cy + 32) / 3.84}%`, 'aria-label': `${x.name}, ${showDay(x.date, { weekday: 'long', day: 'numeric', month: 'long' })}`, onclick: x.open }, x.e)); }
   }
   const R = 102, L = 2 * Math.PI * R;
   o += marks + `<circle cx="${C}" cy="${C}" r="${R}" fill="none" stroke="#222226" stroke-width="4"/>` + (frac ? `<circle cx="${C}" cy="${C}" r="${R}" fill="none" stroke="#46d3bd" stroke-width="4" stroke-linecap="round" stroke-dasharray="${L}" stroke-dashoffset="${L * (1 - Math.max(.004, Math.min(1, frac)))}" transform="rotate(-90 ${C} ${C})"/>` : '');
   const tp = document.createElement('template'); tp.innerHTML = `<svg viewBox="${p ? '-32 -32 384 384' : '0 0 320 320'}" aria-hidden="true">${o}</svg>`;
-  const to = go || (p ? 'plan' : null);
-  return h(to ? 'button.dial' : 'div.dial', to ? { onclick: () => { S.tab = to; render(); scrollTo(0, 0); } } : null, tp.content.firstChild, h('div.face', null, inner));
+  return h('div.dial', null, tp.content.firstChild, h('div.face', null, inner), btns);
 }
 const dayLine = () => { const p = plan(); if (!p) return null; const n = gap(p.start_on, today()), lv = p.data.levels?.[n]; return `Day ${n + 1}${lv ? `, ${PL('level').toLowerCase()} ${lv} of 5` : ''}`; };
 function timerCard(full) {
@@ -230,6 +229,17 @@ function timerCard(full) {
       `Since ${show(open.started_at, open.tz, { weekday: 'long', hour: 'numeric', minute: '2-digit' })}. `, addedNow().length ? h('b', null, `${open.holder || TM('holder') || label('them')} has added ${daysText(sum(addedNow().map(a => a.hours)))}. `) : null, run >= rec ? `Longest streak ever, ${d1(run)} days.` : `Streak ${d1(run)} days, record ${d1(rec)}.`, split ? ` ${d1(Date.now() - free.a)} days since the last ${TM('release').toLowerCase()}.` : null),
     full ? [h('div.acts', null, h('button.btn', { onclick: () => openTimer(open) }, 'Edit'), h('button.btn.go', { onclick: () => stopTimer(open) }, 'Stop')),
     h('button.btn.addt', { onclick: () => openAdd(open) }, '+ Add time')] : null);
+}
+/* what an emoji on the dial stands for */
+function beatView(p, b) {
+  const k = kind(b.kind), res = b.result ? `${({ win: '✅', first: '💫', miss: '❌', clash: '⚠️', done: '✅' })[b.result] || ''} ${resName ? resName(b.result) : b.result}` : b.date < today() ? 'No result yet' : 'Coming up';
+  sheet(`${k.icon || ''} ${k.label}`.trim(), [h('p.dim', { style: 'margin:-14px 4px 18px' }, showDay(b.date, { weekday: 'long', day: 'numeric', month: 'long' })),
+    h('div.list', null, [k.about ? h('div.kv', null, h('span.dim', null, 'What it is'), h('span', null, k.about)) : null, b.note ? h('div.kv', null, h('span.dim', null, 'Note'), h('span', null, b.note)) : null, h('div.kv', null, h('span.dim', null, 'Result'), h('span', null, res))].filter(Boolean))],
+    () => openBeat(p, b), closeSheet, 'Edit');
+}
+function dayView(d, nm) {
+  const g = gap(today(), d);
+  sheet(`🎉 ${nm}`, [h('p.dim', { style: 'margin:-14px 4px 18px' }, `${showDay(d, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}. ${g === 0 ? 'Today.' : g > 0 ? `In ${plural(g, 'day')}.` : `${plural(-g, 'day')} ago.`}`)], closeSheet, closeSheet, 'Done');
 }
 /* ---------- the lock tab ---------- */
 /* the lock tab's own picture: the streak as a bar against the record (and target) */

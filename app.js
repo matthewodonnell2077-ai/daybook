@@ -221,7 +221,7 @@ function timerCard(full) {
     h('button.btn.addt', { onclick: () => openAdd(open) }, '+ Add time')] : null);
 }
 /* ---------- the lock tab ---------- */
-/* the lock tab's own picture: the streak as a bar against the record (and target), then five weeks of days, each filled by how much of it was locked */
+/* the lock tab's own picture: the streak as a bar against the record (and target) */
 function lockArt(open, last, x = {}) {
   const D = 864e5, now = Date.now();
   const head = open ? [h('div.ln', null, label('timer')), clockNode(now - new Date(open.started_at))]
@@ -233,9 +233,7 @@ function lockArt(open, last, x = {}) {
       h('div.strk', null, h('i', { style: `width:${at(x.run)}` }), x.rec ? h('u.rec', { style: `left:${at(x.rec)}` }) : null, x.tg ? h('u.tgt', { style: `left:${at(+new Date(x.tg) - (now - x.run))}` }) : null),
       h('div.slab', null, h('span', null, `Streak ${(x.run / D).toFixed(1)}d`), x.tg ? h('span.t', null, 'Target') : null, x.rec ? h('span', null, `Record ${(x.rec / D).toFixed(1)}d`) : null));
   }
-  const t0 = startOf(addDay(today(), -34)), cells = [...Array(35)].map((_, i) => { const a = t0 + i * D, v = a > now ? null : timerHours(a, Math.min(a + D, now)) / Math.min(24, (Math.min(a + D, now) - a) / 36e5 || 24); return h('i', { class: i === 34 ? 'now' : '', style: v == null ? '' : `--v:${Math.min(1, v).toFixed(2)}`, title: showDay(addDay(today(), i - 34)) }); });
-  return h('div.lart', null, h('div.lhead', null, head), bar,
-    h('div.weeks', { role: 'img', 'aria-label': 'The last five weeks, each day filled by how much of it was locked' }, cells), h('div.wlab', null, h('span', null, '5 weeks ago'), h('span', null, 'Today')));
+  return h('div.lart', null, h('div.lhead', null, head), bar);
 }
 function lockPage() {
   const now = Date.now(), y = new Date().getFullYear(), jan1 = startOf(jan(y)), H = 36e5, D = 864e5, st = streaks(), done = st.filter(x => !x.open), run = st.find(x => x.open);

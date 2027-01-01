@@ -791,7 +791,11 @@ function openPos(p) {
   draw(); sheet(p.name, [box], closeSheet, closeSheet, 'Done');
 }
 /* a picture card to send from the share sheet */
-async function sharePos(p) { return shareCard({ pic: picUrl(p), kicker: forOther(p) ? `One for you and ${withWho(p)}?` : 'Try this one?', title: p.name, body: p.about, file: p.name }); }
+async function sharePos(p) {
+  const tried = usage().has(pkey(p.name)), feat = featured().p?.id === p.id;
+  const kicker = forOther(p) ? `One for you and ${withWho(p)}?` : feat ? 'Featured position, not tried yet' : tried ? 'Want to do this one again?' : 'One we haven’t tried yet';
+  return shareCard({ pic: picUrl(p), kicker, title: p.name, body: p.about, file: p.name });
+}
 /* a picture card to send from the share sheet: optional picture (or an emoji), a coloured line, a big title and a few lines of text */
 async function shareCard({ pic, emoji, kicker, title, body, file }) {
   const W = 1080, H = 1350, c = document.createElement('canvas'), x = c.getContext('2d'), F = '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';

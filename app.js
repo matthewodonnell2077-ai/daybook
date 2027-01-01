@@ -194,11 +194,22 @@ function dial(inner, frac, go) {
   for (let i = 0; i < len; i++) {
     const a = i * 360 / len, lv = p ? p.data.levels?.[i] || 1 : 1, r1 = 118 + (p ? 5 + lv * 5 : 6), now = i === n;
     o += `<path d="M${at(a, 118)}L${at(a, now ? 152 : r1)}" stroke="${now ? '#fff' : i < n || !p ? '#45454b' : '#ff4f7b'}" stroke-width="${p ? 5 : 2.5}" stroke-linecap="round"/>`;
-    const b = p && (p.data.beats || []).filter(x => gap(p.start_on, x.date) === i && kind(x.kind).scored); if (b?.length) o += `<circle cx="${at(a, 157).split(' ')[0]}" cy="${at(a, 157).split(' ')[1]}" r="3.6" fill="${b.every(x => x.result) ? '#6b6b72' : '#ffb545'}"/>`;
+  }
+  /* what is planned sits outside the ring as its emoji: beats, asks and themed days. Done or past ones fade. */
+  let marks = '';
+  if (p) {
+    const day = d => gap(p.start_on, d), items = [...(p.data.beats || []).map(b => ({ i: day(b.date), e: kind(b.kind).icon || '•', done: !!b.result || b.date < t })),
+      ...Object.keys(S.set.days || {}).map(d => ({ i: day(d), e: '🎉', done: d < t }))].filter(x => x.i >= 0 && x.i < len);
+    /* keep icons apart: each sits at its day unless that would touch the one before, then it moves along the ring */
+    const gapDeg = 31 / 176 * 180 / Math.PI, placed = [];
+    items.sort((x, y) => x.i - y.i).forEach(x => { let a = x.i * 360 / len; if (placed.length && a - placed.at(-1).a < gapDeg) a = placed.at(-1).a + gapDeg; placed.push({ ...x, a }); });
+    if (placed.length > 1) { const over = placed.at(-1).a - (placed[0].a + 360 - gapDeg); if (over > 0) placed.forEach((x, k) => x.a -= over * k / (placed.length - 1)); }
+    for (const x of placed) { const [cx, cy] = at(x.a, 176).split(' ');
+      marks += `<g opacity="${x.done ? .38 : 1}"><circle cx="${cx}" cy="${cy}" r="14.5" fill="#1c1c1f"/><text x="${cx}" y="${cy}" text-anchor="middle" dominant-baseline="central" font-size="16">${x.e.replace(/[<&]/g, '')}</text></g>`; }
   }
   const R = 102, L = 2 * Math.PI * R;
-  o += `<circle cx="${C}" cy="${C}" r="${R}" fill="none" stroke="#222226" stroke-width="4"/>` + (frac ? `<circle cx="${C}" cy="${C}" r="${R}" fill="none" stroke="#46d3bd" stroke-width="4" stroke-linecap="round" stroke-dasharray="${L}" stroke-dashoffset="${L * (1 - Math.max(.004, Math.min(1, frac)))}" transform="rotate(-90 ${C} ${C})"/>` : '');
-  const tp = document.createElement('template'); tp.innerHTML = `<svg viewBox="0 0 320 320" aria-hidden="true">${o}</svg>`;
+  o += marks + `<circle cx="${C}" cy="${C}" r="${R}" fill="none" stroke="#222226" stroke-width="4"/>` + (frac ? `<circle cx="${C}" cy="${C}" r="${R}" fill="none" stroke="#46d3bd" stroke-width="4" stroke-linecap="round" stroke-dasharray="${L}" stroke-dashoffset="${L * (1 - Math.max(.004, Math.min(1, frac)))}" transform="rotate(-90 ${C} ${C})"/>` : '');
+  const tp = document.createElement('template'); tp.innerHTML = `<svg viewBox="${p ? '-32 -32 384 384' : '0 0 320 320'}" aria-hidden="true">${o}</svg>`;
   const to = go || (p ? 'plan' : null);
   return h(to ? 'button.dial' : 'div.dial', to ? { onclick: () => { S.tab = to; render(); scrollTo(0, 0); } } : null, tp.content.firstChild, h('div.face', null, inner));
 }

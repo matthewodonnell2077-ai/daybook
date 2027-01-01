@@ -79,10 +79,10 @@ async function all(table) {
   }
 }
 async function load() {
-  const [e, t, s, k, pl, lb, po] = await Promise.all([all('entries'), all('timers'), db.from('settings').select('data').maybeSingle(), db.from('keys').select('tz,created_at,used_at').maybeSingle(), db.from('plans').select('*').order('start_on', { ascending: false }), db.from('library').select('data').maybeSingle(), db.from('positions').select('*').order('ord')]);
+  const [e, t, s, k, pl, lb, po, sl] = await Promise.all([all('entries'), all('timers'), db.from('settings').select('data').maybeSingle(), db.from('keys').select('tz,created_at,used_at').maybeSingle(), db.from('plans').select('*').order('start_on', { ascending: false }), db.from('library').select('data').maybeSingle(), db.from('positions').select('*').order('ord'), db.from('sleep').select('*').order('night')]);
   if (s.error) throw s.error;
   if (pl.error) throw pl.error;
-  S.plans = pl.data; S.pos = po.error ? [] : po.data || []; signPics(S.pos);
+  S.sleep = sl.error ? [] : sl.data || []; S.plans = pl.data; S.pos = po.error ? [] : po.data || []; signPics(S.pos);
   const lib = lb.data?.data || {};
   S.films = (lib.f || []).map(([title, mins, studio, seen, g, a, b]) => ({ title, mins, studio, seen: !!seen, genres: (g || '').split(',').filter(Boolean).map(x => lib.g?.[x] || x), stars: [...(a || '').split('|'), ...(b || '').split('|')].filter(Boolean) }));
   S.key = k.data || null;
@@ -264,6 +264,32 @@ function lockArt(open, last, x = {}) {
   }
   return h('div.lart', null, h('div.lhead', null, head), bar);
 }
+/* ---------- sleep, sent each morning from Apple Health by a shortcut ---------- */
+/* a night counts as locked when a lock covers the middle of the sleep */
+const sleepMid = n => (+new Date(n.start_at) + +new Date(n.end_at)) / 2;
+const lockedAt = ms => S.timers.some(t => +new Date(t.started_at) <= ms && (t.ended_at ? +new Date(t.ended_at) : Date.now()) >= ms);
+const lockedNights = () => (S.sleep || []).filter(n => n.start_at && lockedAt(sleepMid(n)));
+const hm = m => { if (m == null) return '–'; m = Math.round(m); return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`; };
+const avgOf = (xs, f) => { const v = xs.map(f).filter(x => x != null); return v.length ? sum(v) / v.length : null; };
+function sleepBox() {
+  const D = 864e5, now = Date.now(), all = (S.sleep || []).filter(n => n.start_at && sleepMid(n) > now - 365 * D);
+  if (!all.length) return h('div.card', null, h('p.dim', { style: 'margin:0' }, 'No sleep yet. It arrives each morning once the Sleep shortcut is set up.'));
+  const on = all.filter(n => lockedAt(sleepMid(n))), off = all.filter(n => !lockedAt(sleepMid(n))), st = streaks(), run = st.find(x => x.open);
+  const inStreak = n => { const m = sleepMid(n), x = st.find(y => y.a <= m && y.b >= m); return x ? Math.floor((m - x.a) / D) + 1 : 0; };
+  const adds = S.timers.flatMap(t => t.added || []).map(a => +new Date(a.at)), afterAdd = n => adds.some(a => +new Date(n.start_at) > a && +new Date(n.start_at) - a < 30 * 36e5);
+  const stat = (big, small, more) => h('div.tr', null, h('b', null, small), h('div.v', null, h('strong', null, big)), more ? h('div.dim.small', null, more) : null);
+  const vs = (a, b, f, name, fmt = hm) => a.length >= 3 && b.length >= 3 ? `${name.replace(/^./, c => c.toUpperCase())}: ${fmt(avgOf(b, f))}.` : null;
+  const staged = x => x.filter(n => n.deep != null), dr = n => n.deep != null ? n.deep + n.rem : null, early = on.filter(n => inStreak(n) <= 3), later = on.filter(n => inStreak(n) > 3), aft = on.filter(afterAdd), rest = on.filter(n => !afterAdd(n));
+  const cur = run ? on.filter(n => sleepMid(n) >= run.a) : [], last = S.sleep.reduce((m, n) => !m || n.night > m.night ? n : m, null);
+  return h('div.card.trs', null,
+    on.length ? stat(hm(avgOf(on, n => n.asleep)), `Asleep, ${label('timer').toLowerCase()}`, `${plural(on.length, 'night')}. ${off.length ? `Not ${label('timer').toLowerCase()}: ${hm(avgOf(off, n => n.asleep))} over ${plural(off.length, 'night')}.` : ''}`) : stat(hm(avgOf(off, n => n.asleep)), 'Asleep', `${plural(off.length, 'night')}, none ${label('timer').toLowerCase()} yet.`),
+    cur.length ? stat(hm(avgOf(cur, n => n.asleep)), 'This streak', `${plural(cur.length, 'night')} so far.`) : null,
+    vs(staged(on), staged(off), dr, `not ${label('timer').toLowerCase()}`) ? stat(hm(avgOf(staged(on), dr)), `Deep and REM, ${label('timer').toLowerCase()}`, vs(staged(on), staged(off), dr, `not ${label('timer').toLowerCase()}`)) : null,
+    vs(on, off, n => n.awake, `not ${label('timer').toLowerCase()}`) ? stat(hm(avgOf(on, n => n.awake)), `Awake in the night, ${label('timer').toLowerCase()}`, vs(on, off, n => n.awake, `not ${label('timer').toLowerCase()}`)) : null,
+    vs(early, later, n => n.asleep, 'from night 4 on') ? stat(hm(avgOf(early, n => n.asleep)), 'First 3 nights of a streak', vs(early, later, n => n.asleep, 'from night 4 on')) : null,
+    vs(aft, rest, n => n.asleep, `on other ${label('timer').toLowerCase()} nights`) ? stat(hm(avgOf(aft, n => n.asleep)), 'Night after time was added', vs(aft, rest, n => n.asleep, `on other ${label('timer').toLowerCase()} nights`)) : null,
+    last ? h('p.dim.small', { style: 'margin:4px 0 0' }, `Last night in: ${showDay(last.night, { weekday: 'short', day: 'numeric', month: 'short' })}. Past 12 months.`) : null);
+}
 function lockPage() {
   const now = Date.now(), y = new Date().getFullYear(), jan1 = startOf(jan(y)), H = 36e5, D = 864e5, st = streaks(), done = st.filter(x => !x.open), run = st.find(x => x.open);
   const open = S.timers.find(t => !t.ended_at), free = streaks(true).find(x => x.open), rec = Math.max(0, ...done.map(x => x.b - x.a));
@@ -293,6 +319,7 @@ function lockPage() {
       stat(String(rel.length), `${TM('release') || 'Release'}s`, brk.length ? `And ${plural(brk.length, 'break')}.` : null),
       stat(daysText(sum(addYear.map(a => a.hours))), 'Time added', `${plural(addYear.length, 'time')} this year, ${daysText(sum(all.map(a => a.hours)))} in all.`)),
     h('h2', null, 'Last 12 months'), h('div.card', null, bars, h('p.dim.small', { style: 'margin:10px 0 0' }, `${Math.round(hrs365).toLocaleString()} hours, ${pct(hrs365, 365 * 24)} of the time. Average streak ${last12.length ? d1(avgStreak(last12)) : '–'}${before.length ? `, against ${d1(avgStreak(before))} before that` : ''}.${gaps.length ? ` Breaks averaged ${durText(avgStreak(gaps))}.` : ''}`)),
+    h('h2', null, 'Sleep'), sleepBox(),
     h('h2', null, 'Longest streaks'), h('div.list', null, topN.map((x, i) => h('div.past.wide', null, h('b', null, `${i + 1}. ${d1(x.b - x.a)}${x.open ? ' (now)' : ''}`), h('span.dim', null, show(new Date(x.a).toISOString(), TZ(), { day: 'numeric', month: 'short', year: 'numeric' }))))),
     endStats() ? [h('h2', null, 'How they ended'), h('div.list', null, endStats())] : null,
     h('h2', null, 'Recent'), h('div.list', null, S.timers.slice(0, 8).map(t => h('button.item', { onclick: () => openTimer(t) },
@@ -627,14 +654,16 @@ const TREND = () => [
   { n: `${label('them')} started it`, k: 'pct', has: e => !!e.started_by, ok: e => e.started_by === label('them'), u: v => `${Math.round(v)}% of sessions` },
   { n: label('list_f'), k: 'pct', ok: e => e.list_f?.length > 0, u: v => `${Math.round(v)}% of sessions` },
   { n: label('film'), k: 'rate', w: e => e.film_night ? 1 : 0, u: v => `${(v * 30.4 / 7).toFixed(1)} a month` },
-  { n: label('timer'), k: 'timer', u: v => `${v.toFixed(v < 10 ? 1 : 0)}h a week` }];
+  { n: label('timer'), k: 'timer', u: v => `${v.toFixed(v < 10 ? 1 : 0)}h a week` },
+  { n: `Sleep while ${label('timer').toLowerCase()}`, k: 'sleep', u: v => `${hm(v)} a night` }];
 function welch(a, b) { if (a.length < 3 || b.length < 3) return 0; const m = x => sum(x) / x.length, v = x => { const mm = m(x); return sum(x.map(y => (y - mm) ** 2)) / (x.length - 1); }, se = Math.sqrt(v(a) / a.length + v(b) / b.length); return se ? (m(a) - m(b)) / se : 0; }
 function trendRows() {
-  const t = today(), D = 864e5, W = [...Array(78)].map((_, w) => { const end = addDay(t, -7 * w), start = addDay(end, -6), d = overlap(start, end); return { start, end, d, es: d ? between(start, end) : [], hrs: timerHours(startOf(start), startOf(end) + D) }; });
+  const LN = lockedNights(), t = today(), D = 864e5, W = [...Array(78)].map((_, w) => { const end = addDay(t, -7 * w), start = addDay(end, -6), d = overlap(start, end); return { start, end, d, es: d ? between(start, end) : [], hrs: timerHours(startOf(start), startOf(end) + D), sl: LN.filter(n => n.night >= start && n.night <= end).map(n => n.asleep) }; });
   const first = S.timers.length ? Math.min(...S.timers.map(x => +new Date(x.started_at))) : Infinity;
   const stats = (m, ws) => {
     const live = m.k === 'timer' ? ws.filter(w => startOf(w.start) >= first) : ws.filter(w => w.d >= 4), es = live.flatMap(w => w.es);
     if (m.k === 'timer') return { list: live.map(w => w.hrs), val: live.length ? sum(live.map(w => w.hrs)) / live.length : null, n: live.length };
+    if (m.k === 'sleep') { const wk = ws.map(w => w.sl).filter(x => x.length >= 2), all = wk.flat(); return { list: wk.map(x => sum(x) / x.length), val: all.length ? sum(all) / all.length : null, n: wk.length }; }
     if (m.k === 'rate') { const days = sum(live.map(w => w.d)); return { list: live.map(w => sum(w.es.map(m.w)) / w.d * 7), val: days ? sum(es.map(m.w)) / days * 7 : null, n: live.length }; }
     if (m.k === 'avg') { const x = es.map(m.w).filter(v => v != null); return { list: x, val: x.length ? sum(x) / x.length : null, n: x.length }; }
     const pool = es.filter(m.has || (() => true)); return { k: pool.filter(m.ok).length, tot: pool.length, val: pool.length ? 100 * pool.filter(m.ok).length / pool.length : null, n: pool.length };
@@ -646,7 +675,7 @@ function trendRows() {
       const a = stats(m, W.slice(0, s)), b = stats(m, W.slice(s, 52));
       if (a.val == null || b.val == null || (m.k === 'avg' || m.k === 'pct' ? a.n < 5 || b.n < 5 : a.n < 3 || b.n < 3)) continue;
       let z; if (m.k === 'pct') { const pp = (a.k + b.k) / (a.tot + b.tot), se = Math.sqrt(pp * (1 - pp) * (1 / a.tot + 1 / b.tot)); z = se ? (a.val - b.val) / 100 / se : 0; } else z = welch(a.list, b.list);
-      const big = m.k === 'pct' ? Math.abs(a.val - b.val) >= 5 : b.val ? Math.abs(a.val / b.val - 1) >= 0.1 : a.val > 0;
+      const big = m.k === 'pct' ? Math.abs(a.val - b.val) >= 5 : m.k === 'sleep' ? Math.abs(a.val - b.val) >= 15 : b.val ? Math.abs(a.val / b.val - 1) >= 0.1 : a.val > 0;
       if (big && Math.abs(z) >= 2 && (!best || Math.abs(z) > Math.abs(best.z))) best = { s, z, x: a.val, y: b.val };
     }
     if (best) rows.push({ n: m.n, u: m.u, x: best.x, y: best.y, dir: Math.sign(best.x - best.y), weeks: best.s, p: m.k === 'pct' });

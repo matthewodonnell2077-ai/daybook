@@ -7,7 +7,7 @@ const $ = s => document.querySelector(s), app = $('#app');
 const TZ = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 const store = { get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } }, set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
 
-const S = { user: null, entries: [], open: [], timers: [], plans: [], films: [], early: false, key: null, links: null, set: {}, tab: 'home', sheet: null, limit: 40, q: '' };
+const S = { user: null, entries: [], open: [], timers: [], plans: [], films: [], pos: [], pics: {}, early: false, key: null, links: null, set: {}, tab: 'home', sheet: null, limit: 40, q: '' };
 const LISTS = ['list_a', 'list_c', 'list_d', 'list_b', 'list_e', 'list_f', 'list_g', 'list_h'];
 const label = k => S.set.labels?.[k] || { timer: 'Timer', me: 'Me', them: 'Them', count: 'Count', list_a: 'What', list_b: 'More detail', list_c: 'Extras', list_d: 'Where', list_e: 'Finish', list_f: 'Watched', list_g: 'Tags', list_h: 'Wearing', by: 'Started by', film: 'Film night', health: 'Daybook Health' }[k] || k;
 
@@ -72,10 +72,10 @@ async function all(table) {
   }
 }
 async function load() {
-  const [e, t, s, k, pl, lb] = await Promise.all([all('entries'), all('timers'), db.from('settings').select('data').maybeSingle(), db.from('keys').select('tz,created_at,used_at').maybeSingle(), db.from('plans').select('*').order('start_on', { ascending: false }), db.from('library').select('data').maybeSingle()]);
+  const [e, t, s, k, pl, lb, po] = await Promise.all([all('entries'), all('timers'), db.from('settings').select('data').maybeSingle(), db.from('keys').select('tz,created_at,used_at').maybeSingle(), db.from('plans').select('*').order('start_on', { ascending: false }), db.from('library').select('data').maybeSingle(), db.from('positions').select('*').order('ord')]);
   if (s.error) throw s.error;
   if (pl.error) throw pl.error;
-  S.plans = pl.data;
+  S.plans = pl.data; S.pos = po.error ? [] : po.data || []; signPics(S.pos);
   const lib = lb.data?.data || {};
   S.films = (lib.f || []).map(([title, mins, studio, seen, g, a, b]) => ({ title, mins, studio, seen: !!seen, genres: (g || '').split(',').filter(Boolean).map(x => lib.g?.[x] || x), stars: [...(a || '').split('|'), ...(b || '').split('|')].filter(Boolean) }));
   S.key = k.data || null;
@@ -360,7 +360,7 @@ function item(e) {
 function home() {
   return h('main.page', null, h('div.top', null, h('h1', null, show(Date.now(), TZ(), { weekday: 'long' }), h('small', null, show(Date.now(), TZ(), { day: 'numeric', month: 'long' }))), h('button.round', { 'aria-label': 'Settings', onclick: () => { S.tab = 'settings'; render(); scrollTo(0, 0); } }, svg('M4 8h10M18 8h2M4 16h2M10 16h10', '<circle cx="16" cy="8" r="2"/><circle cx="8" cy="16" r="2"/>'))),
     !S.entries.length && !S.timers.length ? h('p.card', null, 'You are signed in. Your history has not been attached to this account yet.') : null,
-    S.open.map(openCard), endCard(), dueCards(), timerCard(), planCard(), yearCard(), syncCard(),
+    S.open.map(openCard), endCard(), dueCards(), timerCard(), planCard(), featCard(), yearCard(), syncCard(),
     S.entries.length ? [h('h2', null, 'Latest'), h('div.list', null, S.entries.slice(0, 4).map(item))] : null);
 }
 function history_() {
@@ -388,11 +388,13 @@ function settings() {
     window.PublicKeyCredential ? h('button.sw', { style: 'margin-top:0', 'aria-pressed': String(!!face), onclick: () => face ? (store.set('face', null), render()) : faceOn() }, 'Ask for Face ID when opened', h('i')) : null,
     h('p.dim.small', null, 'The screen is always covered when you switch apps.'),
     h('h2', null, 'Watch buttons'), watchBox(),
+    h('h2', null, `${label('list_b')} pictures`), picsBox(),
+    h('h2', null, `${label('them')}'s other partner`), partnerBox(),
     h('h2', null, 'Saved places'),
     (S.set.places || []).map((p, i) => h('div.top', { style: 'margin:0;gap:12px' }, h('div', null, p.name, h('div.dim.small', null, p.address || '', p.lat == null ? ' (spot not learned yet)' : '')), h('button.link', { onclick: () => { S.set.places.splice(i, 1); saveSettings(); render(); } }, 'Remove'))),
     h('h2', null, 'Your data'),
     h('button.btn', { onclick: exportAll }, 'Export everything'),
-    h('button.btn.bad', { style: 'margin-top:10px', onclick: async () => { await db.auth.signOut(); store.set('face', null); store.set('draft', null); store.set('sent', null); Object.assign(S, { user: null, entries: [], open: [], timers: [], plans: [], films: [], early: false, key: null, links: null, set: {}, tab: 'home' }); signIn(); } }, 'Sign out'));
+    h('button.btn.bad', { style: 'margin-top:10px', onclick: async () => { await db.auth.signOut(); store.set('face', null); store.set('draft', null); store.set('sent', null); Object.assign(S, { user: null, entries: [], open: [], timers: [], plans: [], films: [], pos: [], pics: {}, early: false, key: null, links: null, set: {}, tab: 'home' }); signIn(); } }, 'Sign out'));
 }
 /* the private key is made here, on the phone. Only its hash is saved, so it can be shown once. */
 function watchBox() {
@@ -411,15 +413,15 @@ function watchBox() {
   return h('div', null, h('p.dim.small', { style: 'margin-top:0' }, 'Start and stop from your watch with two private links. They can only start and stop, never read anything.'), h('button.btn', { onclick: make }, 'Set up watch buttons'));
 }
 async function exportAll() {
-  const f = new File([JSON.stringify({ exported: new Date().toISOString(), entries: [...S.open, ...S.entries], timers: S.timers, plans: S.plans, settings: S.set }, null, 1)], 'daybook-export.json', { type: 'application/json' });
+  const f = new File([JSON.stringify({ exported: new Date().toISOString(), entries: [...S.open, ...S.entries], timers: S.timers, plans: S.plans, positions: S.pos, settings: S.set }, null, 1)], 'daybook-export.json', { type: 'application/json' });
   if (navigator.canShare?.({ files: [f] })) { try { await navigator.share({ files: [f] }); } catch {} return; }
   const a = h('a', { href: URL.createObjectURL(f), download: f.name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5e3);
 }
 
 /* ---------- sheets ---------- */
-function sheet(title, body, onsave, close = closeSheet) {
+function sheet(title, body, onsave, close = closeSheet, done = 'Save') {
   S.sheet?.remove();
-  const save = h('button.btn.main', { onclick: async () => { save.disabled = true; try { await onsave(); } finally { save.disabled = false; } } }, 'Save');
+  const save = h('button.btn.main', { onclick: async () => { save.disabled = true; try { await onsave(); } finally { save.disabled = false; } } }, done);
   S.sheet = h('div.sheet', { role: 'dialog', 'aria-modal': 'true', 'aria-label': title }, h('div.page', null, h('div.top', null, h('h1', null, title), h('button.round', { 'aria-label': 'Cancel', onclick: close }, svg('M6 6l12 12M18 6L6 18'))), body), h('div.save', null, save));
   document.body.append(S.sheet); document.body.style.overflow = 'hidden';
 }
@@ -578,6 +580,135 @@ function wornStats() {
     h('div.dim.small', null, n < 30 ? `${plural(n, 'start')} by ${label('them')} so far. Too few to call a favourite before about 30.` : 'This assumes you wear each one about as often as the others.'))];
 }
 
+/* ---------- positions ----------
+   The list lives in the private database. Sessions store names in list_b, so a name is tried once any session has it. */
+const pkey = n => (n || '').trim().toLowerCase();
+const partners = () => S.set.partners || [];
+const partnerOn = () => partners().find(p => p.on);
+const amLocked = () => S.timers.some(t => !t.ended_at);
+const needsMe = p => p.who === 'both' || p.who === 'oral_him' || p.who === 'solo_him';
+/* while locked, only what he can still do, unless she has another partner for the rest */
+const canNow = p => !amLocked() || p.who === 'oral_her' || p.who === 'solo_her' || (!!partnerOn() && p.who !== 'solo_him');
+function usage() { const m = new Map(); for (const e of S.entries) for (const x of e.list_b || []) { const k = pkey(x), o = m.get(k) || { n: 0, last: '' }; o.n++; if (e.started_at > o.last) o.last = e.started_at; m.set(k, o); } return m; }
+async function signPics(list) {
+  const paths = list.filter(p => p.pic).map(p => p.pic); if (!paths.length || !db.storage) return;
+  const { data } = await db.storage.from('pics').createSignedUrls(paths, 6 * 3600).catch(() => ({}));
+  for (const x of data || []) if (x.signedUrl) S.pics[x.path] = x.signedUrl;
+  document.querySelectorAll('[data-pic]').forEach(el => { const u = S.pics[el.dataset.pic]; if (u && el.tagName === 'IMG' && el.src !== u) el.src = u; });
+}
+const picNode = (p, big) => { const u = p.pic && S.pics[p.pic]; return u ? h('img.pic' + (big ? '.big' : ''), { src: u, alt: '', 'data-pic': p.pic }) : h('span.pic.none' + (big ? '.big' : ''), { 'aria-hidden': 'true' }, (p.name || '?').replace(/^the /i, '').slice(0, 1).toUpperCase()); };
+async function shrink(file, max = 900) {
+  const img = await createImageBitmap(file), k = Math.min(1, max / Math.max(img.width, img.height)), c = document.createElement('canvas');
+  c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  return new Promise(ok => c.toBlob(ok, 'image/jpeg', .86));
+}
+async function setPic(p, file) {
+  const blob = await shrink(file).catch(() => null); if (!blob) return toast('That picture could not be read.');
+  const path = `${S.user.id}/${p.id}.jpg`, up = await db.storage.from('pics').upload(path, blob, { upsert: true, contentType: 'image/jpeg' });
+  if (up.error) return toast('Picture did not save. Check your connection.');
+  const { error } = await db.from('positions').update({ pic: path }).eq('id', p.id); if (error) return toast('Picture did not save. Check your connection.');
+  p.pic = path; delete S.pics[path]; await signPics([p]); return true;
+}
+const picButton = (p, after) => { const f = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: async () => { if (f.files[0] && await setPic(p, f.files[0])) { toast('Picture saved'); after?.(); } } }); return h('span', null, f, h('button.btn', { type: 'button', style: 'margin-top:12px', onclick: () => f.click() }, p.pic ? 'Change picture' : 'Add a picture')); };
+
+/* one position you have not done yet; it stays until you do it or skip it */
+function featured() {
+  const u = usage(), skip = new Set(S.set.posSkip || []), seed = S.set.posSeed || 7;
+  const pool = S.pos.filter(p => !u.has(pkey(p.name)) && canNow(p)), live = pool.filter(p => !skip.has(p.id));
+  const score = p => { let x = seed >>> 0; for (const c of p.id) x = Math.imul(x ^ c.charCodeAt(0), 16777619) >>> 0; return x; };
+  return { p: live.sort((a, b) => score(a) - score(b))[0], pool };
+}
+const forWho = p => amLocked() && partnerOn() && needsMe(p) ? `For ${label('them')} and ${partnerOn().name}` : 'Not tried yet';
+function featCard() {
+  if (!S.pos.length) return null;
+  const { p, pool } = featured();
+  if (!p) return pool.length ? h('section.card.feat', null, h('b', null, `You have skipped all ${pool.length} you can do right now.`), h('button.btn', { style: 'margin-top:14px', onclick: () => { S.set.posSkip = []; S.set.posSeed = (S.set.posSeed || 7) + 1; saveSettings(); render(); } }, 'Start again')) : null;
+  const skip = () => { (S.set.posSkip ||= []).push(p.id); saveSettings(); render(); toast(`Skipped ${p.name}`); };
+  return h('section.card.feat', null, h('button.fhead', { onclick: () => openPos(p) }, picNode(p, true), h('div', null, h('div.dim.small', null, forWho(p)), h('b', null, p.name), h('p.dim', null, p.about || ''))),
+    h('div.acts', null, h('button.btn', { onclick: skip }, 'Skip'), h('button.btn.go', { onclick: () => sharePos(p) }, `Send to ${label('them')}`)));
+}
+function openPos(p) {
+  const u = usage().get(pkey(p.name)), box = h('div'), draw = () => box.replaceChildren(...[p.pic ? h('div.hero', { style: 'margin:0 0 18px' }, picNode(p, true)) : null, h('p.dim', { style: 'margin:0 4px' }, p.grp), h('p', { style: 'margin:10px 4px 0' }, p.about || ''), h('p.dim.small', { style: 'margin:12px 4px 0' }, u ? `Done ${plural(u.n, 'time')}, last on ${show(u.last, TZ(), { day: 'numeric', month: 'long', year: 'numeric' })}.` : 'Not tried yet.'), picButton(p, draw),
+    h('button.btn.go', { type: 'button', style: 'margin-top:12px', onclick: () => sharePos(p) }, `Send to ${label('them')}`)].filter(Boolean));
+  draw(); sheet(p.name, [box], closeSheet, closeSheet, 'Done');
+}
+/* a picture card to send from the share sheet */
+async function sharePos(p) {
+  const W = 1080, H = 1350, c = document.createElement('canvas'), x = c.getContext('2d'), F = '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+  c.width = W; c.height = H; x.fillStyle = '#000'; x.fillRect(0, 0, W, H);
+  const wrap = (t, size, weight, color, y, max, lh) => { x.font = `${weight} ${size}px ${F}`; x.fillStyle = color; let line = '', n = 0; for (const w of (t || '').split(/\s+/)) { const tryL = line ? line + ' ' + w : w; if (x.measureText(tryL).width > W - 180 && line) { x.fillText(line, 90, y); y += lh; line = w; if (++n >= max - 1) break; } else line = tryL; } if (line) { x.fillText(line, 90, y); y += lh; } return y; };
+  let y = 200, img = null; const u = p.pic && S.pics[p.pic];
+  if (u) img = await new Promise(ok => { const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => ok(i); i.onerror = () => ok(null); i.src = u; });
+  if (img) { const s = 620, k = Math.max(s / img.width, s / img.height); x.save(); x.beginPath(); x.roundRect((W - s) / 2, 110, s, s, 60); x.clip(); x.drawImage(img, (W - img.width * k) / 2, 110 + (s - img.height * k) / 2, img.width * k, img.height * k); x.restore(); y = 860; }
+  else { x.strokeStyle = '#ff4f7b'; x.lineWidth = 14; x.lineCap = 'round'; for (let i = 0; i < 24; i++) { const a = i / 24 * Math.PI * 2, r1 = 130, r2 = 130 + (i % 3 ? 26 : 44); x.globalAlpha = i < 4 ? .35 : 1; x.beginPath(); x.moveTo(W - 250 + r1 * Math.sin(a), 330 - r1 * Math.cos(a)); x.lineTo(W - 250 + r2 * Math.sin(a), 330 - r2 * Math.cos(a)); x.stroke(); } x.globalAlpha = 1; y = 640; }
+  y = wrap(amLocked() && partnerOn() && needsMe(p) ? `One for you and ${partnerOn().name}?` : 'Try this one?', 46, 600, '#ff4f7b', y, 1, 70) + 30;
+  y = wrap(p.name, 104, 700, '#ffffff', y, 3, 118) + 20;
+  wrap(p.about, 46, 400, 'rgba(235,235,245,.72)', y, 6, 64);
+  let blob = await new Promise(ok => { try { c.toBlob(ok, 'image/png'); } catch { ok(null); } });
+  if (!blob) return toast('Could not make the card.');
+  const f = new File([blob], `${p.name.replace(/[^\w ]+/g, '').trim() || 'position'}.png`, { type: 'image/png' });
+  if (navigator.canShare?.({ files: [f] })) { try { await navigator.share({ files: [f] }); } catch {} return; }
+  const a = h('a', { href: URL.createObjectURL(f), download: f.name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5e3);
+}
+/* the log screen: chosen positions, and a full list to pick from */
+function posField(v, keep) {
+  const wrap = h('div.chips'), draw = () => wrap.replaceChildren(...(v.list_b ||= []).map(n => h('button.chip', { type: 'button', 'aria-pressed': 'true', 'aria-label': `Remove ${n}`, onclick: () => { v.list_b = v.list_b.filter(x => x !== n); keep(); draw(); } }, n)),
+    h('button.chip.new', { type: 'button', onclick: () => posPicker(v.list_b, sel => { v.list_b = sel; keep(); draw(); }) }, v.list_b.length ? 'Change' : 'Choose'));
+  draw(); return h('div.f', null, h('span', null, label('list_b')), wrap);
+}
+function posPicker(chosen, done) {
+  let sel = [...chosen], q = '', open = null, making = false; const u = usage();
+  const known = new Set(S.pos.map(p => pkey(p.name))), other = [...u.keys()].filter(k => !known.has(k)).map(k => { const n = S.entries.flatMap(e => e.list_b || []).find(x => pkey(x) === k); return { id: 'x:' + k, name: n, grp: 'Other', who: 'both', about: 'Logged before this list existed.' }; });
+  const all = [...S.pos, ...other], minOrd = g => Math.min(...all.filter(p => p.grp === g).map(p => p.grp === 'Other' ? 1e9 : p.ord ?? 0)), groups = ['Recent', ...[...new Set(all.map(p => p.grp))].sort((a, b) => minOrd(a) - minOrd(b))];
+  let tab = u.size ? 'Recent' : groups[1];
+  const list = h('div.list'), tabs = h('div.tabs2'), search = h('input', { type: 'search', placeholder: 'Search', 'aria-label': `Search ${label('list_b')}`, oninput: e => { q = e.target.value; draw(); } });
+  const close = () => { ov.remove(); }, finish = () => { close(); done(sel); };
+  const row = p => { const on = sel.some(x => pkey(x) === pkey(p.name)), n = u.get(pkey(p.name))?.n, isOpen = open === p.id;
+    return h('div.prow', null, h('div.pline', null,
+      h('button.pick', { type: 'button', 'aria-pressed': String(on), onclick: () => { sel = on ? sel.filter(x => pkey(x) !== pkey(p.name)) : [...sel, p.name]; draw(); } }, picNode(p), h('span.pt', null, h('b', null, p.name), h('span.dim', null, n ? `${n}×` : 'Not tried yet')), h('span.tick', { 'aria-hidden': 'true' }, on ? svg('M5 12.5l4.5 4.5L19 7') : null)),
+      h('button.info', { type: 'button', 'aria-label': `About ${p.name}`, 'aria-expanded': String(isOpen), onclick: () => { open = isOpen ? null : p.id; draw(); } }, svg('M12 11v6M12 7.5v.01', '<circle cx="12" cy="12" r="9"/>'))),
+      isOpen ? h('div.pabout', null, h('p', null, p.about || 'No description yet.'), p.id.startsWith('x:') ? null : picButton(p, draw)) : null); };
+  const form = () => { const name = h('input', { type: 'text', id: 'pnm', placeholder: 'Name' }), about = h('textarea', { id: 'pab', placeholder: 'How it works, in a line or two' }), err = h('p.err', { role: 'alert' }), file = h('input', { type: 'file', accept: 'image/*', id: 'ppic' });
+    let grp = tab === 'Recent' || tab === 'Other' ? groups.find(g => g !== 'Recent' && g !== 'Other') || 'Mine' : tab, who = 'both';
+    const gbox = h('div.chips'), gd = () => gbox.replaceChildren(...[...new Set([...groups.filter(g => g !== 'Recent' && g !== 'Other'), grp])].map(g => h('button.chip', { type: 'button', 'aria-pressed': String(g === grp), onclick: () => { grp = g; gd(); } }, g)), h('button.chip.new', { type: 'button', onclick: ev => { const i = h('input', { type: 'text', placeholder: 'New group, then return', onkeydown: y => { if (y.key === 'Enter') { y.preventDefault(); i.blur(); } }, onblur: () => { if (i.value.trim()) grp = i.value.trim().slice(0, 40); gd(); } }); ev.currentTarget.replaceWith(i); i.focus(); } }, '+ New')); gd();
+    const wbox = h('div.chips'), WHO = [['both', 'Together'], ['oral_her', `Oral for ${label('them')}`], ['oral_him', `Oral for ${label('me')}`], ['solo_her', `${label('them')} solo`], ['solo_him', `${label('me')} solo`]], wd = () => wbox.replaceChildren(...WHO.map(([k, t]) => h('button.chip', { type: 'button', 'aria-pressed': String(k === who), onclick: () => { who = k; wd(); } }, t))); wd();
+    const save = async () => { const n = name.value.trim().slice(0, 80); if (!n) return void (err.textContent = 'Give it a name.'); if (all.some(p => pkey(p.name) === pkey(n))) return void (err.textContent = 'That name is already on the list.');
+      const { data, error } = await db.from('positions').insert({ name: n, grp, who, about: about.value.trim().slice(0, 1500) || null, mine: true, ord: 1000 + S.pos.length }).select().single();
+      if (error) return void (err.textContent = 'Did not save. Check your connection and try again.');
+      S.pos.push(data); all.push(data); if (!groups.includes(grp)) groups.push(grp); if (file.files[0]) await setPic(data, file.files[0]); sel = [...sel, data.name]; making = false; tab = grp; draw(); toast(`Added ${data.name}`); };
+    return h('div', null, h('label.f', { style: 'margin-top:0' }, h('span', null, 'Name'), name), h('div.f', null, h('span', null, 'Group'), gbox), h('div.f', null, h('span', null, 'Who it involves'), wbox), h('label.f', null, h('span', null, 'Description'), about), h('label.f', null, h('span', null, 'Picture (optional)'), file), err,
+      h('div.row', { style: 'margin-top:22px' }, h('button.btn', { type: 'button', onclick: () => { making = false; draw(); } }, 'Cancel'), h('button.btn.go', { type: 'button', onclick: save }, 'Add it'))); };
+  const draw = () => {
+    if (making) { list.hidden = tabs.hidden = search.hidden = mk.hidden = bar.hidden = true; body.replaceChildren(form()); return; }
+    list.hidden = tabs.hidden = search.hidden = mk.hidden = bar.hidden = false; body.replaceChildren();
+    tabs.replaceChildren(...groups.filter(g => g !== 'Recent' || u.size).map(g => h('button.chip', { type: 'button', 'aria-pressed': String(!q && g === tab), onclick: () => { tab = g; q = search.value = ''; draw(); } }, g)));
+    const w = pkey(q), rows = w ? all.filter(p => pkey(p.name).includes(w) || pkey(p.about).includes(w)) : tab === 'Recent' ? all.filter(p => u.has(pkey(p.name))).sort((a, b) => u.get(pkey(b.name)).last < u.get(pkey(a.name)).last ? -1 : 1).slice(0, 20) : all.filter(p => p.grp === tab).sort((a, b) => (a.ord ?? 0) - (b.ord ?? 0) || a.name.localeCompare(b.name));
+    list.replaceChildren(...(rows.length ? rows.map(row) : [h('p.dim', { style: 'padding:16px 0' }, 'Nothing matches.')]));
+    cnt.textContent = sel.length ? `${sel.length} chosen` : '';
+  };
+  const bar = h('div.save', null, h('button.btn.main', { onclick: () => finish() }, 'Done')), body = h('div'), cnt = h('span.dim.small'), mk = h('button.btn', { type: 'button', style: 'margin-top:18px', onclick: () => { making = true; draw(); } }, 'Make your own');
+  const ov = h('div.sheet.picker', { role: 'dialog', 'aria-modal': 'true', 'aria-label': label('list_b') }, h('div.page', null, h('div.top', null, h('h1', null, label('list_b'), h('small', null, cnt)), h('button.round', { 'aria-label': 'Close without changes', onclick: close }, svg('M6 6l12 12M18 6L6 18'))),
+    search, tabs, list, body, mk), bar);
+  document.body.append(ov); draw();
+}
+/* pictures for many positions at once, matched by file name: Anvil.png goes on Anvil */
+function picsBox() {
+  const out = h('p.dim.small', { style: 'margin:10px 4px 0' }), norm = t => pkey(t).replace(/\.[a-z0-9]+$/, '').replace(/[^a-z0-9]+/g, '');
+  const f = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true, onchange: async () => {
+    const files = [...f.files], miss = []; let ok = 0; out.textContent = `Saving 0 of ${files.length}…`;
+    for (const x of files) { const p = S.pos.find(q => norm(q.name) === norm(x.name)); if (!p) { miss.push(x.name); continue; } if (await setPic(p, x)) ok++; out.textContent = `Saving ${ok} of ${files.length}…`; }
+    out.textContent = `${ok} saved.${miss.length ? ` No match for: ${miss.join(', ')}.` : ''}`; f.value = ''; } });
+  return h('div', null, f, h('p.dim.small', { style: 'margin:0 4px 12px' }, `${S.pos.filter(p => p.pic).length} of ${S.pos.length} have one. Name each file after its position, like "Anvil.png", and choose them all at once.`), h('button.btn', { onclick: () => f.click() }, 'Add pictures'), out);
+}
+/* future: a second partner for her. While one is on, positions that need a man can still be featured when you are locked. */
+function partnerBox() {
+  const name = h('input', { type: 'text', placeholder: 'Their name', 'aria-label': 'Partner name', enterkeyhint: 'done', onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); add(); } } });
+  const add = () => { const n = name.value.trim().slice(0, 60); if (!n) return; (S.set.partners ||= []).push({ name: n, on: true }); saveSettings(); render(); };
+  return h('div', null, partners().map((p, i) => h('div', null, h('button.sw', { 'aria-pressed': String(!!p.on), onclick: () => { p.on = !p.on; saveSettings(); render(); } }, `${p.name} is active`, h('i')), h('button.link', { onclick: () => { S.set.partners.splice(i, 1); saveSettings(); render(); } }, `Remove ${p.name}`))),
+    h('p.dim.small', { style: 'margin:10px 4px 12px' }, `While one is active, the featured position can include ones for ${label('them')} and them when you are ${label('timer').toLowerCase()}, and the log screen asks who it was with.`),
+    partners().length ? null : h('div.row', null, name, h('button.btn', { style: 'flex:0 0 auto;width:auto', onclick: add }, 'Add')));
+}
+
 /* films come from the guide app: picking one brings its genres and stars along */
 const filmOf = t => t && S.films.find(f => f.title.toLowerCase() === t.trim().toLowerCase());
 const filmLine = f => [f.mins && `${f.mins} min`, f.studio, f.genres.join(', ')].filter(Boolean).join(' · ');
@@ -654,8 +785,9 @@ function openEntry(e, draft) {
     tz !== TZ() ? h('p.dim.small', null, `Times are for ${tz.split('/')[1].replace('_', ' ')}.`) : null,
     chips('list_a', 8),
     h('div.f', null, h('span', null, label('by')), seg('started_by', [[label('them'), label('them')], [label('me'), label('me')]])),
+    partners().length ? h('div.f', null, h('span', null, 'With'), seg('partner', [[null, label('me')], ...partners().map(p => [p.name, p.name])])) : null,
     h('div.row.f', null, step('count_b', `${label('them')}: ${label('count')}`), step('count_a', `${label('me')}: ${label('count')}`)),
-    S.set.labels?.list_h ? chips('list_h', 5, true) : null, chips('list_c', 6), seen_, v.list_g?.length ? chips('list_g', 8) : null, filmSw, filmBox, chips('list_d', 5), chips('list_b', 8), chips('list_e', 5), placeBox,
+    S.set.labels?.list_h ? chips('list_h', 5, true) : null, chips('list_c', 6), seen_, v.list_g?.length ? chips('list_g', 8) : null, filmSw, filmBox, chips('list_d', 5), posField(v, keep), chips('list_e', 5), placeBox,
     h('label.f', null, h('span', null, 'Notes'), notes), err,
     isNew ? null : [e.state ? null : healthLink(e), del(async () => { const { error } = await db.from('entries').delete().eq('id', e.id); if (error) return toast('Could not delete it.'); S.entries = S.entries.filter(x => x.id !== e.id); S.open = S.open.filter(x => x.id !== e.id); closeSheet(); render(); toast('Deleted'); })]
   ], async () => {
@@ -664,7 +796,7 @@ function openEntry(e, draft) {
     const at = fromWall(v.start, tz);
     if (new Date(at) > Date.now() + 6e4) return void (err.textContent = 'That start time is in the future.');
     const uniq = k => [...new Set(v[k] || [])];
-    const row = { state: null, started_at: at, tz, minutes: v.minutes, started_by: v.started_by, count_a: v.count_a, count_b: v.count_b, list_a: uniq('list_a'), list_b: uniq('list_b'), list_c: uniq('list_c'), list_d: uniq('list_d'), list_e: uniq('list_e'), list_f: uniq('list_f'), list_g: uniq('list_g'), list_h: uniq('list_h'), film_night: !!v.film_night, film: v.film_night && v.film?.trim() || null, notes: v.notes?.trim() || null, place_name: v.place_name?.trim() || null, address: v.address?.trim() || null, lat: v.lat ?? null, lng: v.lng ?? null };
+    const row = { state: null, started_at: at, tz, minutes: v.minutes, started_by: v.started_by, partner: v.partner || null, count_a: v.count_a, count_b: v.count_b, list_a: uniq('list_a'), list_b: uniq('list_b'), list_c: uniq('list_c'), list_d: uniq('list_d'), list_e: uniq('list_e'), list_f: uniq('list_f'), list_g: uniq('list_g'), list_h: uniq('list_h'), film_night: !!v.film_night, film: v.film_night && v.film?.trim() || null, notes: v.notes?.trim() || null, place_name: v.place_name?.trim() || null, address: v.address?.trim() || null, lat: v.lat ?? null, lng: v.lng ?? null };
     const { data, error } = isNew ? await db.from('entries').insert(row).select().single() : await db.from('entries').update(row).eq('id', e.id).select().single();
     if (error) return void (err.textContent = 'Did not save. Nothing is lost: check your connection and tap Save again.');
     S.entries = [data, ...S.entries.filter(x => x.id !== data.id)].sort((a, b) => a.started_at < b.started_at ? 1 : -1);

@@ -55,6 +55,15 @@ h2{font-size:22px;line-height:1.2;margin:38px 4px 12px;font-weight:700;letter-sp
 .tag{color:var(--c)}
 .nx{display:grid;grid-template-columns:30px 1fr auto;gap:12px;align-items:center;width:100%;min-height:56px;padding:12px 0;text-align:left}.nx>span:first-child{font-size:21px;line-height:1}.nx b{font-weight:600}.nx .dim{font-size:15px;white-space:nowrap}
 .plan{display:block;width:100%;text-align:left;margin-top:34px}
+/* positions */
+.feat{margin-top:14px}.fhead{display:grid;grid-template-columns:76px 1fr;gap:16px;width:100%;text-align:left;align-items:start}.fhead b{display:block;font-size:22px;letter-spacing:-.018em;margin:2px 0 4px}.fhead p{margin:0;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}.feat .acts{max-width:none;margin-top:18px}.feat .acts .btn{padding:14px 10px;white-space:nowrap}
+.pic{width:46px;height:46px;border-radius:50%;object-fit:cover;background:#fff;flex:none;display:grid;place-items:center}.pic.big{width:76px;height:76px;border-radius:22px}.hero .pic.big{width:100%;height:auto;aspect-ratio:1;border-radius:26px}
+.pic.none{background:#26262a;color:var(--dim);font:600 19px/1 var(--num)}.pic.none.big{font-size:30px}
+.tabs2{display:flex;gap:8px;overflow-x:auto;margin:14px -18px;padding:0 18px;scrollbar-width:none}.tabs2::-webkit-scrollbar{display:none}.tabs2 .chip{flex:none;white-space:nowrap}
+.prow+.prow{border-top:.5px solid #38383d}.pline{display:flex;align-items:center;gap:6px}.pick{flex:1;display:grid;grid-template-columns:46px 1fr 24px;gap:14px;align-items:center;text-align:left;min-height:64px;padding:9px 0}
+.pt b{display:block;font-weight:600}.pt .dim{font-size:14px}.tick svg{width:22px;height:22px;color:var(--a)}.pick[aria-pressed=true] .pt b{color:var(--a)}
+.info{width:44px;height:44px;display:grid;place-items:center;color:var(--dim)}.info svg{width:22px;height:22px}.pabout{padding:0 0 16px 60px;color:var(--dim)}.pabout p{margin:0}
+.picker{z-index:8}.picker .save{z-index:9}
 /* this year */
 .year{margin-top:14px}.year .big{display:flex;align-items:baseline;gap:9px}.year .big b{font:600 46px/1 var(--num);letter-spacing:-.035em}
 .bar{position:relative;height:10px;border-radius:9px;background:var(--card2);margin:16px 0 11px}.bar i{display:block;height:100%;min-width:10px;border-radius:9px;background:var(--a)}.bar u{position:absolute;top:-4px;bottom:-4px;width:2px;border-radius:2px;background:var(--ink)}

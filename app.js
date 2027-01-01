@@ -585,13 +585,13 @@ function wornStats() {
 const pkey = n => (n || '').trim().toLowerCase();
 const partners = () => S.set.partners || [];
 const partnerOn = () => partners().find(p => p.on);
-const partnersOn = () => partners().filter(p => p.on);
+const partnersOn = () => partners().filter(p => p.on), menOn = () => partnersOn().filter(p => p.sex !== 'f'), womenOn = () => partnersOn().filter(p => p.sex === 'f');
 const amLocked = () => S.timers.some(t => !t.ended_at);
 const needsMe = p => p.who === 'both' || p.who === 'oral_him' || p.who === 'solo_him';
 const needsOther = p => p.who === 'ff' || p.who === 'group';
 /* while locked, only what he can still do, unless she has another partner for the rest */
 /* with another woman: once she has one active other partner. Threesomes: once she has two. */
-const canNow = p => p.who === 'group' ? partnersOn().length >= 2 : p.who === 'ff' ? !!partnerOn() : !amLocked() || p.who === 'oral_her' || p.who === 'solo_her' || (!!partnerOn() && p.who !== 'solo_him');
+const canNow = p => p.who === 'group' ? partnersOn().length >= 2 : p.who === 'ff' ? womenOn().length > 0 : !amLocked() || p.who === 'oral_her' || p.who === 'solo_her' || (menOn().length > 0 && p.who !== 'solo_him');
 function usage() { const m = new Map(); for (const e of S.entries) for (const x of e.list_b || []) { const k = pkey(x), o = m.get(k) || { n: 0, last: '' }; o.n++; if (e.started_at > o.last) o.last = e.started_at; m.set(k, o); } return m; }
 async function signPics(list) {
   const paths = list.filter(p => p.pic).map(p => p.pic); if (!paths.length || !db.storage) return;
@@ -621,8 +621,9 @@ function featured() {
   const score = p => { let x = seed >>> 0; for (const c of p.id) x = Math.imul(x ^ c.charCodeAt(0), 16777619) >>> 0; return x; };
   return { p: live.sort((a, b) => score(a) - score(b))[0], pool };
 }
-const withWho = p => p.who === 'group' ? partnersOn().slice(0, 2).map(x => x.name).join(' and ') : partnerOn()?.name;
-const forWho = p => partnerOn() && (needsOther(p) || amLocked() && needsMe(p)) ? `For ${label('them')}, ${withWho(p)}` : 'Not tried yet';
+const withWho = p => p.who === 'group' ? partnersOn().slice(0, 2).map(x => x.name).join(' and ') : p.who === 'ff' ? womenOn()[0]?.name : menOn()[0]?.name;
+const forOther = p => (needsOther(p) || amLocked() && needsMe(p)) && !!withWho(p);
+const forWho = p => forOther(p) ? `For ${label('them')}, ${withWho(p)}` : 'Not tried yet';
 function featCard() {
   if (!S.pos.length) return null;
   const { p, pool } = featured();
@@ -645,7 +646,7 @@ async function sharePos(p) {
   if (u) img = await new Promise(ok => { const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => ok(i); i.onerror = () => ok(null); i.src = u; });
   if (img) { const s = 620, k = Math.max(s / img.width, s / img.height); x.save(); x.beginPath(); x.roundRect((W - s) / 2, 110, s, s, 60); x.clip(); x.drawImage(img, (W - img.width * k) / 2, 110 + (s - img.height * k) / 2, img.width * k, img.height * k); x.restore(); y = 860; }
   else { x.strokeStyle = '#ff4f7b'; x.lineWidth = 14; x.lineCap = 'round'; for (let i = 0; i < 24; i++) { const a = i / 24 * Math.PI * 2, r1 = 130, r2 = 130 + (i % 3 ? 26 : 44); x.globalAlpha = i < 4 ? .35 : 1; x.beginPath(); x.moveTo(W - 250 + r1 * Math.sin(a), 330 - r1 * Math.cos(a)); x.lineTo(W - 250 + r2 * Math.sin(a), 330 - r2 * Math.cos(a)); x.stroke(); } x.globalAlpha = 1; y = 640; }
-  y = wrap(partnerOn() && (needsOther(p) || amLocked() && needsMe(p)) ? `One for you and ${withWho(p)}?` : 'Try this one?', 46, 600, '#ff4f7b', y, 1, 70) + 30;
+  y = wrap(forOther(p) ? `One for you and ${withWho(p)}?` : 'Try this one?', 46, 600, '#ff4f7b', y, 1, 70) + 30;
   y = wrap(p.name, 104, 700, '#ffffff', y, 3, 118) + 20;
   wrap(p.about, 46, 400, 'rgba(235,235,245,.72)', y, 6, 64);
   let blob = await new Promise(ok => { try { c.toBlob(ok, 'image/png'); } catch { ok(null); } });
@@ -704,13 +705,15 @@ function picsBox() {
     out.textContent = `${ok} saved.${miss.length ? ` No match for: ${miss.join(', ')}.` : ''}`; f.value = ''; } });
   return h('div', null, f, h('p.dim.small', { style: 'margin:0 4px 12px' }, `${S.pos.filter(p => p.pic).length} of ${S.pos.length} have one. Name each file after its position, like "Anvil.png", and choose them all at once.`), h('button.btn', { onclick: () => f.click() }, 'Add pictures'), out);
 }
-/* future: a second partner for her. While one is on, positions that need a man can still be featured when you are locked. */
+/* her other partners. Men: positions that need a man can be featured while you are locked. Women: girl-girl ones. Two or more: threesomes. */
 function partnerBox() {
+  let sex = 'm';
   const name = h('input', { type: 'text', placeholder: 'Their name', 'aria-label': 'Partner name', enterkeyhint: 'done', onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); add(); } } });
-  const add = () => { const n = name.value.trim().slice(0, 60); if (!n) return; (S.set.partners ||= []).push({ name: n, on: true }); saveSettings(); render(); };
-  return h('div', null, partners().map((p, i) => h('div', null, h('button.sw', { 'aria-pressed': String(!!p.on), onclick: () => { p.on = !p.on; saveSettings(); render(); } }, `${p.name} is active`, h('i')), h('button.link', { onclick: () => { S.set.partners.splice(i, 1); saveSettings(); render(); } }, `Remove ${p.name}`))),
-    h('p.dim.small', { style: 'margin:10px 4px 12px' }, `While one is active, the featured position can include ones for ${label('them')} and them when you are ${label('timer').toLowerCase()}, and the log screen asks who it was with.`),
-    h('div.row', null, name, h('button.btn', { style: 'flex:0 0 auto;width:auto', onclick: add }, 'Add')));
+  const add = () => { const n = name.value.trim().slice(0, 60); if (!n) return; (S.set.partners ||= []).push({ name: n, sex, on: true }); saveSettings(); render(); };
+  const sx = h('div.seg', { role: 'group', 'aria-label': 'Partner is a' }), sd = () => sx.replaceChildren(...[['m', 'Man'], ['f', 'Woman']].map(([k, t]) => h('button', { type: 'button', 'aria-pressed': String(sex === k), onclick: () => { sex = k; sd(); } }, t))); sd();
+  return h('div', null, partners().map((p, i) => h('div', null, h('button.sw', { 'aria-pressed': String(!!p.on), onclick: () => { p.on = !p.on; saveSettings(); render(); } }, `${p.name} (${p.sex === 'f' ? 'woman' : 'man'}) is active`, h('i')), h('button.link', { onclick: () => { S.set.partners.splice(i, 1); saveSettings(); render(); } }, `Remove ${p.name}`))),
+    h('p.dim.small', { style: 'margin:10px 4px 12px' }, `An active man lets positions that need a man be featured while you are ${label('timer').toLowerCase()}. An active woman lets girl-girl ones be featured. Threesomes need two active. The log screen asks who it was with.`),
+    sx, h('div.row', { style: 'margin-top:10px' }, name, h('button.btn', { style: 'flex:0 0 auto;width:auto', onclick: add }, 'Add')));
 }
 
 /* films come from the guide app: picking one brings its genres and stars along */

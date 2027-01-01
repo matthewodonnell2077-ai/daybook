@@ -587,8 +587,10 @@ const partners = () => S.set.partners || [];
 const partnerOn = () => partners().find(p => p.on);
 const amLocked = () => S.timers.some(t => !t.ended_at);
 const needsMe = p => p.who === 'both' || p.who === 'oral_him' || p.who === 'solo_him';
+const needsOther = p => p.who === 'ff' || p.who === 'group';
 /* while locked, only what he can still do, unless she has another partner for the rest */
-const canNow = p => !amLocked() || p.who === 'oral_her' || p.who === 'solo_her' || (!!partnerOn() && p.who !== 'solo_him');
+/* positions with another woman or a third person only come up once she has an active other partner */
+const canNow = p => needsOther(p) ? !!partnerOn() : !amLocked() || p.who === 'oral_her' || p.who === 'solo_her' || (!!partnerOn() && p.who !== 'solo_him');
 function usage() { const m = new Map(); for (const e of S.entries) for (const x of e.list_b || []) { const k = pkey(x), o = m.get(k) || { n: 0, last: '' }; o.n++; if (e.started_at > o.last) o.last = e.started_at; m.set(k, o); } return m; }
 async function signPics(list) {
   const paths = list.filter(p => p.pic).map(p => p.pic); if (!paths.length || !db.storage) return;
@@ -618,7 +620,7 @@ function featured() {
   const score = p => { let x = seed >>> 0; for (const c of p.id) x = Math.imul(x ^ c.charCodeAt(0), 16777619) >>> 0; return x; };
   return { p: live.sort((a, b) => score(a) - score(b))[0], pool };
 }
-const forWho = p => amLocked() && partnerOn() && needsMe(p) ? `For ${label('them')} and ${partnerOn().name}` : 'Not tried yet';
+const forWho = p => partnerOn() && (needsOther(p) || amLocked() && needsMe(p)) ? `For ${label('them')} and ${partnerOn().name}` : 'Not tried yet';
 function featCard() {
   if (!S.pos.length) return null;
   const { p, pool } = featured();
@@ -641,7 +643,7 @@ async function sharePos(p) {
   if (u) img = await new Promise(ok => { const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => ok(i); i.onerror = () => ok(null); i.src = u; });
   if (img) { const s = 620, k = Math.max(s / img.width, s / img.height); x.save(); x.beginPath(); x.roundRect((W - s) / 2, 110, s, s, 60); x.clip(); x.drawImage(img, (W - img.width * k) / 2, 110 + (s - img.height * k) / 2, img.width * k, img.height * k); x.restore(); y = 860; }
   else { x.strokeStyle = '#ff4f7b'; x.lineWidth = 14; x.lineCap = 'round'; for (let i = 0; i < 24; i++) { const a = i / 24 * Math.PI * 2, r1 = 130, r2 = 130 + (i % 3 ? 26 : 44); x.globalAlpha = i < 4 ? .35 : 1; x.beginPath(); x.moveTo(W - 250 + r1 * Math.sin(a), 330 - r1 * Math.cos(a)); x.lineTo(W - 250 + r2 * Math.sin(a), 330 - r2 * Math.cos(a)); x.stroke(); } x.globalAlpha = 1; y = 640; }
-  y = wrap(amLocked() && partnerOn() && needsMe(p) ? `One for you and ${partnerOn().name}?` : 'Try this one?', 46, 600, '#ff4f7b', y, 1, 70) + 30;
+  y = wrap(partnerOn() && (needsOther(p) || amLocked() && needsMe(p)) ? `One for you and ${partnerOn().name}?` : 'Try this one?', 46, 600, '#ff4f7b', y, 1, 70) + 30;
   y = wrap(p.name, 104, 700, '#ffffff', y, 3, 118) + 20;
   wrap(p.about, 46, 400, 'rgba(235,235,245,.72)', y, 6, 64);
   let blob = await new Promise(ok => { try { c.toBlob(ok, 'image/png'); } catch { ok(null); } });
@@ -671,7 +673,7 @@ function posPicker(chosen, done) {
   const form = () => { const name = h('input', { type: 'text', id: 'pnm', placeholder: 'Name' }), about = h('textarea', { id: 'pab', placeholder: 'How it works, in a line or two' }), err = h('p.err', { role: 'alert' }), file = h('input', { type: 'file', accept: 'image/*', id: 'ppic' });
     let grp = tab === 'Recent' || tab === 'Other' ? groups.find(g => g !== 'Recent' && g !== 'Other') || 'Mine' : tab, who = 'both';
     const gbox = h('div.chips'), gd = () => gbox.replaceChildren(...[...new Set([...groups.filter(g => g !== 'Recent' && g !== 'Other'), grp])].map(g => h('button.chip', { type: 'button', 'aria-pressed': String(g === grp), onclick: () => { grp = g; gd(); } }, g)), h('button.chip.new', { type: 'button', onclick: ev => { const i = h('input', { type: 'text', placeholder: 'New group, then return', onkeydown: y => { if (y.key === 'Enter') { y.preventDefault(); i.blur(); } }, onblur: () => { if (i.value.trim()) grp = i.value.trim().slice(0, 40); gd(); } }); ev.currentTarget.replaceWith(i); i.focus(); } }, '+ New')); gd();
-    const wbox = h('div.chips'), WHO = [['both', 'Together'], ['oral_her', `Oral for ${label('them')}`], ['oral_him', `Oral for ${label('me')}`], ['solo_her', `${label('them')} solo`], ['solo_him', `${label('me')} solo`]], wd = () => wbox.replaceChildren(...WHO.map(([k, t]) => h('button.chip', { type: 'button', 'aria-pressed': String(k === who), onclick: () => { who = k; wd(); } }, t))); wd();
+    const wbox = h('div.chips'), WHO = [['both', 'Together'], ['oral_her', `Oral for ${label('them')}`], ['oral_him', `Oral for ${label('me')}`], ['solo_her', `${label('them')} solo`], ['solo_him', `${label('me')} solo`], ['ff', `${label('them')} with another woman`], ['group', 'Three or more']], wd = () => wbox.replaceChildren(...WHO.map(([k, t]) => h('button.chip', { type: 'button', 'aria-pressed': String(k === who), onclick: () => { who = k; wd(); } }, t))); wd();
     const save = async () => { const n = name.value.trim().slice(0, 80); if (!n) return void (err.textContent = 'Give it a name.'); if (all.some(p => pkey(p.name) === pkey(n))) return void (err.textContent = 'That name is already on the list.');
       const { data, error } = await db.from('positions').insert({ name: n, grp, who, about: about.value.trim().slice(0, 1500) || null, mine: true, ord: 1000 + S.pos.length }).select().single();
       if (error) return void (err.textContent = 'Did not save. Check your connection and try again.');

@@ -655,7 +655,7 @@ const TREND = () => [
   { n: label('list_f'), k: 'pct', ok: e => e.list_f?.length > 0, u: v => `${Math.round(v)}% of sessions` },
   { n: label('film'), k: 'rate', w: e => e.film_night ? 1 : 0, u: v => `${(v * 30.4 / 7).toFixed(1)} a month` },
   { n: label('timer'), k: 'timer', u: v => `${v.toFixed(v < 10 ? 1 : 0)}h a week` },
-  { n: `Sleep while ${label('timer').toLowerCase()}`, k: 'sleep', u: v => `${hm(v)} a night` }];
+  { n: `Sleep while ${label('timer').toLowerCase()}`, k: 'sleep', u: v => `${hm(v).replace(' ', '\u00a0')} a night` }];
 function welch(a, b) { if (a.length < 3 || b.length < 3) return 0; const m = x => sum(x) / x.length, v = x => { const mm = m(x); return sum(x.map(y => (y - mm) ** 2)) / (x.length - 1); }, se = Math.sqrt(v(a) / a.length + v(b) / b.length); return se ? (m(a) - m(b)) / se : 0; }
 function trendRows() {
   const LN = lockedNights(), t = today(), D = 864e5, W = [...Array(78)].map((_, w) => { const end = addDay(t, -7 * w), start = addDay(end, -6), d = overlap(start, end); return { start, end, d, es: d ? between(start, end) : [], hrs: timerHours(startOf(start), startOf(end) + D), sl: LN.filter(n => n.night >= start && n.night <= end).map(n => n.asleep) }; });
@@ -679,7 +679,9 @@ function trendRows() {
       if (big && Math.abs(z) >= 2 && (!best || Math.abs(z) > Math.abs(best.z))) best = { s, z, x: a.val, y: b.val };
     }
     if (best) rows.push({ n: m.n, u: m.u, x: best.x, y: best.y, dir: Math.sign(best.x - best.y), weeks: best.s, p: m.k === 'pct' });
-    else { const a = stats(m, W.slice(0, 12)), b = stats(m, W.slice(12, 52)); if (a.val != null) rows.push({ n: m.n, u: m.u, x: a.val, y: b.val ?? a.val, dir: 0, weeks: 12, p: m.k === 'pct' }); }
+    else { const a = stats(m, W.slice(0, 12)), b = stats(m, W.slice(12, 52)); if (a.val != null) rows.push({ n: m.n, u: m.u, x: a.val, y: b.val ?? a.val, dir: 0, weeks: 12, p: m.k === 'pct' });
+      /* locks come in bursts: with no locked nights lately, show the past year instead of nothing */
+      else if (m.k === 'sleep') { const y = stats(m, W.slice(0, 52)); if (y.val != null) rows.push({ n: m.n, u: m.u, x: y.val, y: y.val, dir: 0, weeks: 52, p: false, note: `Too few ${label('timer').toLowerCase()} nights in the last 12 weeks to compare. Average over the past year.` }); } }
   }
   return rows;
 }
@@ -740,7 +742,7 @@ function headed() {
   return out;
 }
 function trendsPage() {
-  const rows = trendRows(), y = today().slice(0, 4), grp = (t, rs) => rs.length ? [h('h2', null, t), h('div.card.trs', null, rs.map(m => h('div.tr', null, h('b', null, m.n), h('div.v', null, h('strong', null, m.u(m.x).split(' ')[0]), h('span.dim', null, m.u(m.x).split(' ').slice(1).join(' ')), arrow(m.dir)), h('div.cmp' + (m.n === label('timer') ? '.t' : ''), { 'aria-hidden': 'true' }, h('i', { style: `width:${100 * m.x / Math.max(m.x, m.y, 1e-9)}%` }), h('i.w', { style: `width:${100 * m.y / Math.max(m.x, m.y, 1e-9)}%` })), h('div.dim.small', null, m.dir ? `${m.dir > 0 ? 'Up' : 'Down'} over the last ${m.weeks} weeks, from ${m.u(m.y)} in the rest of the year.` : `No clear change over the past year. Last 12 weeks against the rest of the year, which was ${m.u(m.y)}.`))))] : null, pj = headed();
+  const rows = trendRows(), y = today().slice(0, 4), grp = (t, rs) => rs.length ? [h('h2', null, t), h('div.card.trs', null, rs.map(m => h('div.tr', null, h('b', null, m.n), h('div.v', null, h('strong', null, m.u(m.x).split(' ')[0]), h('span.dim', null, m.u(m.x).split(' ').slice(1).join(' ')), arrow(m.dir)), h('div.cmp' + (m.n === label('timer') ? '.t' : ''), { 'aria-hidden': 'true' }, h('i', { style: `width:${100 * m.x / Math.max(m.x, m.y, 1e-9)}%` }), h('i.w', { style: `width:${100 * m.y / Math.max(m.x, m.y, 1e-9)}%` })), h('div.dim.small', null, m.note || (m.dir ? `${m.dir > 0 ? 'Up' : 'Down'} over the last ${m.weeks} weeks, from ${m.u(m.y)} in the rest of the year.` : `No clear change over the past year. Last 12 weeks against the rest of the year, which was ${m.u(m.y)}.`)))))] : null, pj = headed();
   return h('main.page', null, h('div.top', null, h('h1', null, 'Trends')), h('p.dim', { style: 'margin:-10px 4px 0' }, 'Each one shows how long it has been heading that way, the way the Health app does it.'),
     rows.length ? [grp('Going up', rows.filter(m => m.dir > 0)), grp('Going down', rows.filter(m => m.dir < 0)), grp('Steady', rows.filter(m => !m.dir))] : h('p.card', null, 'Trends show once there are a few months logged.'),
     pj.length ? [h('h2', null, `Where ${y} is heading`), h('div.card.trs', null, pj)] : null,

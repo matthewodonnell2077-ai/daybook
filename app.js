@@ -211,8 +211,8 @@ function timerCard() {
     h('button.btn.addt', { onclick: () => openAdd(open) }, '+ Add time'));
 }
 /* the keyholder adds time. With a target it moves the target; without one it is kept as a running total. */
-function openAdd(open) {
-  const v = { d: 1, h: 0, why: [] }, note = h('textarea', { id: 'an', placeholder: 'Anything to remember about it' }), err = h('p.err', { role: 'alert' }), why = h('div.chips'), by = open.holder || TM('holder') || label('them');
+function openAdd(open, idx) {
+  const cur = idx != null ? open.added[idx] : null, v = cur ? { d: Math.floor(cur.hours / 24), h: Math.round(cur.hours % 24), why: [...(cur.why || [])] } : { d: 1, h: 0, why: [] }, note = h('textarea', { id: 'an', placeholder: 'Anything to remember about it' }), when = h('input', { type: 'datetime-local', id: 'aw', value: wall(cur?.at || new Date().toISOString(), open.tz) }), err = h('p.err', { role: 'alert' }), why = h('div.chips'), by = open.holder || TM('holder') || label('them');
   const step = (k, name, max) => { const n = h('b', { 'aria-live': 'polite' }, v[k]), set = d => { v[k] = Math.max(0, Math.min(max, v[k] + d)); n.textContent = v[k]; }; return h('div', null, h('span.lab', null, name), h('div.step', null, h('button', { type: 'button', 'aria-label': `Less, ${name}`, onclick: () => set(-1) }, '−'), n, h('button', { type: 'button', 'aria-label': `More, ${name}`, onclick: () => set(1) }, '+'))); };
   const opts = () => [...new Set([...(TM('addWhy') || ['Punishment', 'Tease', 'Just because']), ...v.why])];
   const wd = () => why.replaceChildren(...opts().map(x => h('button.chip', { type: 'button', 'aria-pressed': String(v.why.includes(x)), onclick: () => { v.why = v.why.includes(x) ? v.why.filter(y => y !== x) : [...v.why, x]; wd(); } }, x)),
@@ -221,12 +221,17 @@ function openAdd(open) {
     const row = { added: list }; if (tg) row.target_at = new Date(+new Date(tg) + diff * 36e5).toISOString();
     const { error } = await db.from('timers').update(row).eq('id', open.id); if (error) { toast('Did not save. Check your connection.'); return false; }
     Object.assign(open, row); return true; };
-  const past = (open.added || []).map((a, i) => h('div.kv', null, h('span.dim', null, show(a.at, open.tz, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })), h('span', null, `+${daysText(a.hours)}${a.why?.length ? `, ${a.why.join(', ')}` : ''} `, h('button.link', { onclick: async () => { if (await save(open.added.filter((_, j) => j !== i))) { closeSheet(); render(); toast('Removed'); } } }, 'Remove'))));
-  sheet('Add time', [h('p.dim', { style: 'margin:-14px 4px 18px' }, targetOf(open) ? 'Pushes the target back.' : `No target set, so this is kept as a running total of what ${by} adds.`),
-    h('div.row', null, step('d', 'Days', 60), step('h', 'Hours', 23)), h('div.f', null, h('span', null, 'Why (optional)'), why), h('label.f', null, h('span', null, 'Notes'), note), err,
-    past.length ? [h('h2', null, 'Added so far'), h('div.list', null, past)] : null],
-  async () => { const hours = v.d * 24 + v.h; if (!hours) return void (err.textContent = 'Add at least an hour.');
-    if (await save([...(open.added || []), { at: new Date().toISOString(), hours, by, ...(v.why.length ? { why: v.why } : {}), ...(note.value.trim() ? { note: note.value.trim().slice(0, 500) } : {}) }])) { closeSheet(); render(); toast(`Added ${daysText(hours)}`); } });
+  note.value = cur?.note || '';
+  const past = cur ? [] : (open.added || []).map((a, i) => h('button.kv', { style: 'width:100%;text-align:left', 'aria-label': `Edit the time added ${show(a.at, open.tz, { day: 'numeric', month: 'long' })}`, onclick: () => openAdd(open, i) }, h('span.dim', null, show(a.at, open.tz, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })), h('span', null, `+${daysText(a.hours)}${a.why?.length ? `, ${a.why.join(', ')}` : ''}`, a.note ? h('span.dim', { style: 'display:block;font-size:15px' }, a.note) : null)));
+  sheet(cur ? 'Edit added time' : 'Add time', [h('p.dim', { style: 'margin:-14px 4px 18px' }, targetOf(open) ? (cur ? 'Changing it moves the target by the difference.' : 'Pushes the target back.') : `No target set, so this is kept as a running total of what ${by} adds.`),
+    h('div.row', null, step('d', 'Days', 60), step('h', 'Hours', 23)), h('label.f', null, h('span', null, 'When'), when), h('div.f', null, h('span', null, 'Why (optional)'), why), h('label.f', null, h('span', null, 'Notes'), note), err,
+    cur ? del(async () => { if (await save(open.added.filter((_, j) => j !== idx))) { closeSheet(); render(); toast('Removed'); } }) : null,
+    past.length ? [h('h2', null, 'Added so far'), h('p.dim.small', { style: 'margin:-6px 4px 10px' }, 'Tap one to change it.'), h('div.list', null, past)] : null],
+  async () => { const hours = v.d * 24 + v.h; if (!hours) return void (err.textContent = 'Add at least an hour.'); if (!when.value) return void (err.textContent = 'Add when it was added.');
+    const at = fromWall(when.value, open.tz); if (+new Date(at) > Date.now() + 6e4) return void (err.textContent = 'That time is in the future.');
+    const entry = { at, hours, by: cur?.by || by, ...(v.why.length ? { why: v.why } : {}), ...(note.value.trim() ? { note: note.value.trim().slice(0, 500) } : {}) }, list = [...(open.added || [])];
+    if (cur) list[idx] = entry; else list.push(entry); list.sort((a, b) => a.at < b.at ? -1 : 1);
+    if (await save(list)) { closeSheet(); render(); toast(cur ? 'Saved' : `Added ${daysText(hours)}`); } });
 }
 async function startTimer(ev) {
   ev.currentTarget.disabled = true;

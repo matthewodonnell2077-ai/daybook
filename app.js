@@ -452,20 +452,13 @@ function home() {
 }
 function history_() {
   const box = h('div'), q = h('input', { type: 'search', id: 'q', placeholder: 'Search anything, like a place or film', value: S.q, 'aria-label': 'Search history', oninput: e => { S.q = e.target.value; S.limit = 40; fill(); } });
-  const FILTERS = [['all', 'All sessions'], ['film', label('film')], ['porn', `With ${label('list_f').toLowerCase()}`], ['them', `${label('them')} started it`], ['me', `${label('me')} started it`], ['came', `${label('them')}: ${label('count').toLowerCase()}`], ['unsent', 'Not in Apple Health'], ['locks', `${label('timer')} records`]];
+  const FILTERS = [['all', 'All sessions'], ['film', label('film')], ['porn', `With ${label('list_f').toLowerCase()}`], ['them', `${label('them')} started it`], ['me', `${label('me')} started it`], ['came', `${label('them')}: ${label('count').toLowerCase()}`], ['locked', `While ${label('timer').toLowerCase()}`]];
   const SORTS = [['new', 'Newest first'], ['old', 'Oldest first'], ['long', 'Longest first'], ['short', 'Shortest first'], ['most', `Most ${label('count').toLowerCase()} for ${label('them')}`]];
   const pick = (id, name, list, key) => h('label.pick', null, h('span.dim.small', null, name), h('select', { id, 'aria-label': name, onchange: e => { S[key] = e.target.value; S.limit = 40; render(); } }, list.map(([v, t]) => { const o = h('option', { value: v }, t); if ((S[key] || list[0][0]) === v) o.selected = true; return o; })));
-  const hf = S.hf || 'all', hs = S.hs || 'new';
-  const keep = { all: () => true, film: e => e.film_night, porn: e => e.list_f?.length, them: e => e.started_by === label('them'), me: e => e.started_by === label('me'), came: e => e.count_b > 0, unsent: e => !e.health_at }[hf] || (() => true);
+  const hf = (['all','film','porn','them','me','came','locked'].includes(S.hf) ? S.hf : 'all'), hs = S.hs || 'new';
+  const keep = { all: () => true, film: e => e.film_night, porn: e => e.list_f?.length, them: e => e.started_by === label('them'), me: e => e.started_by === label('me'), came: e => e.count_b > 0, locked: e => { const a = +new Date(e.started_at); return S.timers.some(t => +new Date(t.started_at) <= a && (t.ended_at ? +new Date(t.ended_at) : Date.now()) > a); } }[hf] || (() => true);
   const order = { new: (a, b) => a.started_at < b.started_at ? 1 : -1, old: (a, b) => a.started_at < b.started_at ? -1 : 1, long: (a, b) => (b.minutes ?? -1) - (a.minutes ?? -1), short: (a, b) => (a.minutes ?? 1e9) - (b.minutes ?? 1e9), most: (a, b) => (b.count_b || 0) - (a.count_b || 0) || (a.started_at < b.started_at ? 1 : -1) }[hs];
   const fill = () => {
-    if (hf === 'locks') {
-      const ts = [...S.timers].sort(hs === 'old' ? (a, b) => a.started_at < b.started_at ? -1 : 1 : hs === 'long' || hs === 'most' ? (a, b) => ((b.ended_at ? +new Date(b.ended_at) : Date.now()) - new Date(b.started_at)) - ((a.ended_at ? +new Date(a.ended_at) : Date.now()) - new Date(a.started_at)) : hs === 'short' ? (a, b) => ((a.ended_at ? +new Date(a.ended_at) : Date.now()) - new Date(a.started_at)) - ((b.ended_at ? +new Date(b.ended_at) : Date.now()) - new Date(b.started_at)) : (a, b) => a.started_at < b.started_at ? 1 : -1);
-      return box.replaceChildren(h('p.dim', null, plural(ts.length, 'record')), endStats() ? h('div.list', null, endStats()) : '', h('div.list', { style: 'margin-top:14px' }, ts.slice(0, S.limit).map(t => h('button.item', { onclick: () => openTimer(t) },
-        h('div.d', null, show(t.started_at, t.tz, { day: 'numeric' }), h('span', null, show(t.started_at, t.tz, { month: 'short' }))),
-        h('div.t', null, durText((t.ended_at ? new Date(t.ended_at) : new Date()) - new Date(t.started_at))), h('div.m', null, show(t.started_at, t.tz, { year: 'numeric', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' }), endText(t) ? ` · ${endText(t)}` : null)))),
-        ts.length > S.limit ? h('button.btn', { style: 'margin-top:16px', onclick: () => { S.limit += 60; fill(); } }, 'Show more') : '');
-    }
     const w = S.q.toLowerCase().split(/\s+/).filter(Boolean);
     const rows = S.entries.filter(keep).filter(e => { if (!w.length) return true; const t = [...LISTS.flatMap(k => e[k] || []), e.place_name, e.address, e.film, ...(filmOf(e.film) ? [...filmOf(e.film).genres, ...filmOf(e.film).stars] : []), e.notes, e.started_by, show(e.started_at, e.tz, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })].join(' ').toLowerCase(); return w.every(x => t.includes(x)); }).sort(order);
     const extra = hf === 'film' ? filmStats() : hf === 'porn' ? seenStats() : null; if (extra) extra.open = true;
@@ -476,7 +469,7 @@ function history_() {
     box.replaceChildren(...out);
   };
   fill();
-  return h('main.page', null, h('div.top', null, h('h1', null, 'History')), hf === 'locks' ? null : q, h('div.row.picks', null, pick('hf', 'Filter', FILTERS, 'hf'), pick('hs', 'Sort', SORTS, 'hs')), box);
+  return h('main.page', null, h('div.top', null, h('h1', null, 'History')), q, h('div.row.picks', null, pick('hf', 'Filter', FILTERS, 'hf'), pick('hs', 'Sort', SORTS, 'hs')), box);
 }
 function settings() {
   const yr = new Date().getFullYear(), num = (y, k) => h('input', { type: 'number', inputmode: 'numeric', id: `${k}${y}`, value: S.set.goals?.[y]?.[k] ?? '', onchange: e => { ((S.set.goals ||= {})[y] ||= {})[k] = +e.target.value || null; saveSettings(); } });

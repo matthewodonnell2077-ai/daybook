@@ -202,12 +202,10 @@ function dial(inner, frac, go) {
       ...Object.entries(S.set.days || {}).map(([d, nm]) => ({ t: 'day', date: d, done: d < t, name: nm, open: () => dayView(d, nm) }))];
     const byDay = {}; all.forEach(x => { const i = gap(p.start_on, x.date); if (i >= 0 && i < len) ((byDay[i] ||= {})[x.t] ||= []).push(x); });
     for (const [i, types] of Object.entries(byDay)) {
-      const ks = ['plan', 'ask', 'day'].filter(k => types[k]);
-      ks.forEach((k, n) => {
-        const xs = types[k], a = (+i + (n - (ks.length - 1) / 2) * 0.32) * 360 / len, [cx, cy] = at(a, 157).split(' ').map(Number), done = xs.every(x => x.done), x = xs.find(y => !y.done) || xs[0];
-        o += `<circle cx="${cx}" cy="${cy}" r="3.6" fill="${done ? '#5c5c63' : DOT[k]}"/>`;
-        btns.push(h('button.ddot', { style: `left:${cx / 3.2}%;top:${cy / 3.2}%`, 'aria-label': `${xs.map(y => y.name).join(' and ')}, ${showDay(x.date, { weekday: 'long', day: 'numeric', month: 'long' })}`, onclick: x.open }));
-      });
+      /* one dot a day: planned events beat asks, asks beat themed days */
+      const k = ['plan', 'ask', 'day'].find(k => types[k]), xs = types[k], [cx, cy] = at(+i * 360 / len, 157).split(' ').map(Number), done = xs.every(x => x.done), x = xs.find(y => !y.done) || xs[0];
+      o += `<circle cx="${cx}" cy="${cy}" r="3.6" fill="${done ? '#5c5c63' : DOT[k]}"/>`;
+      btns.push(h('button.ddot', { style: `left:${cx / 3.2}%;top:${cy / 3.2}%`, 'aria-label': `${xs.map(y => y.name).join(' and ')}, ${showDay(x.date, { weekday: 'long', day: 'numeric', month: 'long' })}`, onclick: x.open }));
     }
   }
   const R = 102, L = 2 * Math.PI * R;

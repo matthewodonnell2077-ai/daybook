@@ -777,8 +777,18 @@ function featured() {
 const withWho = p => p.who === 'group' ? partnersOn().slice(0, 2).map(x => x.name).join(' and ') : p.who === 'ff' ? womenOn()[0]?.name : menOn()[0]?.name;
 const forOther = p => (needsOther(p) || amLocked() && needsMe(p)) && !!withWho(p);
 const forWho = p => forOther(p) ? `For ${label('them')}, ${withWho(p)}` : 'Not tried yet';
+/* the featured one moves on if it cannot be done now (say, once locked) or has sat for 30 days untried and unskipped */
+function rotateFeatured() {
+  const sh = S.set.posShown, skip = S.set.posSkip ||= [], u = usage(); let changed = false;
+  const old = sh && S.pos.find(x => x.id === sh.id);
+  if (old && !u.has(pkey(old.name)) && !skip.includes(old.id) && (!canNow(old) || Date.now() - sh.since > 30 * 864e5)) { skip.push(old.id); S.set.posShown = null; changed = true; }
+  const p = featured().p;
+  if (p && S.set.posShown?.id !== p.id) { S.set.posShown = { id: p.id, since: Date.now() }; changed = true; }
+  if (changed) saveSettings();
+}
 function featCard() {
   if (!S.pos.length) return null;
+  rotateFeatured();
   const { p, pool } = featured();
   if (!p) return pool.length ? h('section.card.feat', null, h('b', null, `You have skipped all ${pool.length} you can do right now.`), h('button.btn', { style: 'margin-top:14px', onclick: () => { S.set.posSkip = []; S.set.posSeed = (S.set.posSeed || 7) + 1; saveSettings(); render(); } }, 'Start again')) : null;
   const skip = () => { (S.set.posSkip ||= []).push(p.id); saveSettings(); render(); toast(`Skipped ${p.name}`); };
@@ -786,14 +796,13 @@ function featCard() {
     h('div.acts', null, h('button.btn', { onclick: skip }, 'Skip'), h('button.btn.go', { onclick: () => sharePos(p) }, `Send to ${label('them')}`)));
 }
 function openPos(p) {
-  const u = usage().get(pkey(p.name)), box = h('div'), draw = () => box.replaceChildren(...[p.pic ? h('div.hero', { style: 'margin:0 0 18px' }, picNode(p, true)) : null, h('p.dim', { style: 'margin:0 4px' }, p.grp), h('p', { style: 'margin:10px 4px 0' }, p.about || ''), h('p.dim.small', { style: 'margin:12px 4px 0' }, u ? `Done ${plural(u.n, 'time')}, last on ${show(u.last, TZ(), { day: 'numeric', month: 'long', year: 'numeric' })}.` : 'Not tried yet.'),
-    h('button.btn.go', { type: 'button', style: 'margin-top:12px', onclick: () => sharePos(p) }, `Send to ${label('them')}`)].filter(Boolean));
+  const feat = featured().p?.id === p.id, u = usage().get(pkey(p.name)), box = h('div'), draw = () => box.replaceChildren(...[p.pic ? h('div.hero', { style: 'margin:0 0 18px' }, picNode(p, true)) : null, h('p.dim', { style: 'margin:0 4px' }, p.grp), h('p', { style: 'margin:10px 4px 0' }, p.about || ''), h('p.dim.small', { style: 'margin:12px 4px 0' }, u ? `Done ${plural(u.n, 'time')}, last on ${show(u.last, TZ(), { day: 'numeric', month: 'long', year: 'numeric' })}.` : 'Not tried yet.'),
+    feat ? h('button.btn.go', { type: 'button', style: 'margin-top:12px', onclick: () => sharePos(p) }, `Send to ${label('them')}`) : null].filter(Boolean));
   draw(); sheet(p.name, [box], closeSheet, closeSheet, 'Done');
 }
 /* a picture card to send from the share sheet */
 async function sharePos(p) {
-  const tried = usage().has(pkey(p.name)), feat = featured().p?.id === p.id;
-  const kicker = forOther(p) ? `One for you and ${withWho(p)}?` : feat ? 'Featured position, not tried yet' : tried ? 'Want to do this one again?' : 'One we haven’t tried yet';
+  const kicker = forOther(p) ? `Featured: one for you and ${withWho(p)}` : 'Featured position, not tried yet';
   return shareCard({ pic: picUrl(p), kicker, title: p.name, body: p.about, file: p.name });
 }
 /* a picture card to send from the share sheet: optional picture (or an emoji), a coloured line, a big title and a few lines of text */

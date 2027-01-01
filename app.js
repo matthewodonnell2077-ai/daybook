@@ -272,7 +272,7 @@ const lockedNights = () => (S.sleep || []).filter(n => n.start_at && lockedAt(sl
 const hm = m => { if (m == null) return '–'; m = Math.round(m); return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`; };
 const avgOf = (xs, f) => { const v = xs.map(f).filter(x => x != null); return v.length ? sum(v) / v.length : null; };
 function sleepBox() {
-  const D = 864e5, now = Date.now(), all = (S.sleep || []).filter(n => n.start_at && sleepMid(n) > now - 365 * D);
+  const D = 864e5, now = Date.now(), all = (S.sleep || []).filter(n => n.start_at), first = all.reduce((m, n) => !m || n.night < m ? n.night : m, null);
   if (!all.length) return h('div.card', null, h('p.dim', { style: 'margin:0' }, 'No sleep yet. It arrives each morning once the Sleep shortcut is set up.'));
   const on = all.filter(n => lockedAt(sleepMid(n))), off = all.filter(n => !lockedAt(sleepMid(n))), st = streaks(), run = st.find(x => x.open);
   const inStreak = n => { const m = sleepMid(n), x = st.find(y => y.a <= m && y.b >= m); return x ? Math.floor((m - x.a) / D) + 1 : 0; };
@@ -288,7 +288,7 @@ function sleepBox() {
     vs(on, off, n => n.awake, `not ${label('timer').toLowerCase()}`) ? stat(hm(avgOf(on, n => n.awake)), `Awake in the night, ${label('timer').toLowerCase()}`, vs(on, off, n => n.awake, `not ${label('timer').toLowerCase()}`)) : null,
     vs(early, later, n => n.asleep, 'from night 4 on') ? stat(hm(avgOf(early, n => n.asleep)), 'First 3 nights of a streak', vs(early, later, n => n.asleep, 'from night 4 on')) : null,
     vs(aft, rest, n => n.asleep, `on other ${label('timer').toLowerCase()} nights`) ? stat(hm(avgOf(aft, n => n.asleep)), 'Night after time was added', vs(aft, rest, n => n.asleep, `on other ${label('timer').toLowerCase()} nights`)) : null,
-    last ? h('p.dim.small', { style: 'margin:4px 0 0' }, `Last night in: ${showDay(last.night, { weekday: 'short', day: 'numeric', month: 'short' })}. Past 12 months.`) : null);
+    last ? h('p.dim.small', { style: 'margin:4px 0 0' }, `Every night since ${showDay(first, { day: 'numeric', month: 'short', year: 'numeric' })}. Last one in: ${showDay(last.night, { weekday: 'short', day: 'numeric', month: 'short' })}.`) : null);
 }
 function lockPage() {
   const now = Date.now(), y = new Date().getFullYear(), jan1 = startOf(jan(y)), H = 36e5, D = 864e5, st = streaks(), done = st.filter(x => !x.open), run = st.find(x => x.open);

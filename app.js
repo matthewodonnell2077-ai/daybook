@@ -352,7 +352,7 @@ function yearCard() {
 }
 function item(e) {
   const where = e.place_name && e.place_name !== 'Home' ? e.place_name : null, unsent = !e.health_at;
-  return h('button.item', { onclick: () => openEntry(e) },
+  return h('button.item', { onclick: () => viewEntry(e) },
     h('div.d', null, show(e.started_at, e.tz, { day: 'numeric' }), h('span', null, show(e.started_at, e.tz, { month: 'short' }))),
     h('div.t', null, (e.list_a || []).join(', ') || 'Entry'),
     h('div.m', null, [show(e.started_at, e.tz, { weekday: 'short', hour: 'numeric', minute: '2-digit' }), e.minutes != null && `${e.minutes} min`, (e.list_b || []).join(', '), where, e.film].filter(Boolean).join(' · '), unsent ? h('span.tag', null, ' · Not in Health') : null));
@@ -754,11 +754,28 @@ function filmStats() {
   const group = k => { const m = new Map(); for (const e of n) for (const x of filmOf(e.film)?.[k] || []) m.set(x, [...(m.get(x) || []), e]); return [...m].filter(x => x[1].length > 1).sort((a, b) => b[1].length - a[1].length || (avg(b[1]) || 0) - (avg(a[1]) || 0)).slice(0, 8); };
   const table = (t, rows) => rows.length ? [h('h2', null, t), rows.map(([x, es]) => h('div.past.wide', null, h('b', null, x), h('span.dim', null, `${es.length} nights, ${avg(es) ?? '?'} min average`)))] : null;
   return h('details', null, h('summary.link', null, `${label('film')}: ${n.length} recorded`), h('p.dim', null, `${avg(n) ?? '?'} min average, against ${avg(S.entries.filter(e => !e.film_night && yearOf(e) >= yearOf(n.at(-1)))) ?? '?'} for the rest.`),
-    n.map(e => h('button.item', { onclick: () => openEntry(e) }, h('div.d', null, show(e.started_at, e.tz, { day: 'numeric' }), h('span', null, show(e.started_at, e.tz, { month: 'short' }))), h('div.t', null, e.film || 'No film added'), h('div.m', null, [show(e.started_at, e.tz, { year: 'numeric' }), e.minutes != null && `${e.minutes} min`].filter(Boolean).join(' · ')))),
+    n.map(e => h('button.item', { onclick: () => viewEntry(e) }, h('div.d', null, show(e.started_at, e.tz, { day: 'numeric' }), h('span', null, show(e.started_at, e.tz, { month: 'short' }))), h('div.t', null, e.film || 'No film added'), h('div.m', null, [show(e.started_at, e.tz, { year: 'numeric' }), e.minutes != null && `${e.minutes} min`].filter(Boolean).join(' · ')))),
     table('Genres', group('genres')), table('Stars', group('stars')), h('p.dim.small', null, 'Genres and stars show once they come up on two nights.'));
 }
 
 /* ---------- log or edit an entry ---------- */
+/* a finished session, read only; Edit opens the form */
+function viewEntry(e) {
+  const kv = (k, v) => v == null || v === '' || (Array.isArray(v) && !v.length) ? null : h('div.kv', null, h('span.dim', null, k), h('span', null, Array.isArray(v) ? v.join(', ') : String(v)));
+  const pos = (e.list_b || []).map(n => S.pos.find(p => pkey(p.name) === pkey(n)) || { id: 'x', name: n, about: '' });
+  const f = e.film && filmOf(e.film), place = [e.place_name, e.address && e.address !== e.place_name ? e.address : null].filter(Boolean).join(', ');
+  sheet(show(e.started_at, e.tz, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }), [
+    h('p.dim', { style: 'margin:-14px 4px 18px' }, [show(e.started_at, e.tz, { hour: 'numeric', minute: '2-digit' }), e.minutes != null ? `${e.minutes} min` : null].filter(Boolean).join(', ')),
+    pos.length ? [h('h2', { style: 'margin-top:0' }, label('list_b')), h('div.list', null, pos.map(p => h('div.vpos', null, picNode(p, true), h('div', null, h('b', null, p.name), p.about ? h('p.dim', null, p.about) : null))))] : null,
+    h('h2', null, 'Details'), h('div.list', null, [
+      kv(label('list_a'), e.list_a), kv(label('by'), e.started_by), e.partner ? kv('With', e.partner) : null,
+      kv(`${label('them')}: ${label('count')}`, e.count_b), kv(`${label('me')}: ${label('count')}`, e.count_a),
+      kv(label('list_e'), e.list_e), kv(label('list_c'), e.list_c), kv(label('list_h'), e.list_h), kv(label('list_f'), e.list_f), kv(label('list_g'), e.list_g),
+      e.film_night ? kv(label('film'), e.film || 'Yes') : null, f ? kv('Film details', filmLine(f)) : null,
+      kv(label('list_d'), e.list_d), kv('Place', place), kv('Notes', e.notes),
+      kv('Apple Health', e.health_at ? 'Sent' : 'Not sent yet')].filter(Boolean))
+  ], () => openEntry(e), closeSheet, 'Edit');
+}
 function openEntry(e, draft) {
   const isNew = !e, tz = e?.tz || draft?.tz || TZ();
   const v = draft ? { ...draft } : e ? structuredClone(e) : { list_a: [], list_b: [], list_c: [], list_d: [], list_e: [], list_f: [], list_g: [], list_h: [], count_a: 0, count_b: 0, minutes: null, started_by: null, film_night: false, film: '', notes: '', place_name: '', address: '', lat: null, lng: null };

@@ -213,8 +213,7 @@ function dial(inner, frac, go) {
   const R = 102, L = 2 * Math.PI * R;
   o += `<circle cx="${C}" cy="${C}" r="${R}" fill="none" stroke="#222226" stroke-width="4"/>` + (frac ? `<circle cx="${C}" cy="${C}" r="${R}" fill="none" stroke="#46d3bd" stroke-width="4" stroke-linecap="round" stroke-dasharray="${L}" stroke-dashoffset="${L * (1 - Math.max(.004, Math.min(1, frac)))}" transform="rotate(-90 ${C} ${C})"/>` : '');
   const tp = document.createElement('template'); tp.innerHTML = `<svg viewBox="0 0 320 320" aria-hidden="true">${o}</svg>`;
-  const key = p ? h('div.dkey', { 'aria-hidden': 'true' }, [['plan', 'Plans'], ['ask', 'Asks'], ['day', 'Themed days']].map(([k, n]) => h('span', null, h('i', { style: `background:${DOT[k]}` }), n))) : null;
-  return [h('div.dial', null, tp.content.firstChild, h('div.face', null, inner), btns), key];
+  return h('div.dial', null, tp.content.firstChild, h('div.face', null, inner), btns);
 }
 const dayLine = () => { const p = plan(); if (!p) return null; const n = gap(p.start_on, today()), lv = p.data.levels?.[n]; return `Day ${n + 1}${lv ? `, ${PL('level').toLowerCase()} ${lv} of 5` : ''}`; };
 function timerCard(full) {

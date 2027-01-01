@@ -208,19 +208,35 @@ function timerCard(full) {
   const hours = S.timers.filter(t => yearOf(t) === yr).reduce((n, t) => n + ((t.ended_at ? +new Date(t.ended_at) : Date.now()) - new Date(t.started_at)) / 36e5, 0);
   const last = S.timers[0], by = last?.ended_at && last.end_kind === 'break' ? keepUntil(last.ended_at, last.tz) : 0, brk = Date.now() < by;
   const go = full ? null : 'lock';
-  if (!open) return h('section.timer.hero', null, dial([h('div.n.off', null, `${label('timer')}: off`), h('div.clock', null, dayLine() ? dayLine().split(',')[0] : 'Ready'), dayLine()?.includes(',') ? h('div.u', null, dayLine().split(', ')[1].replace(/^./, x => x.toUpperCase())) : null], 0, go),
+  if (!open) return h('section.timer.hero', null, full ? lockArt(null, last) : dial([h('div.n.off', null, `${label('timer')}: off`), h('div.clock', null, dayLine() ? dayLine().split(',')[0] : 'Ready'), dayLine()?.includes(',') ? h('div.u', null, dayLine().split(', ')[1].replace(/^./, x => x.toUpperCase())) : null], 0, go),
     h('p.said', null, brk ? `${endText(last)}, since ${tm(last.ended_at)}. Start again ${wall(new Date(by).toISOString(), last.tz).endsWith('T00:00') ? 'before midnight' : `by ${tm(by)}`} to keep the streak.` : last ? `Last one ended ${show(last.ended_at, last.tz, { day: 'numeric', month: 'long', year: 'numeric' })}. ${Math.round(hours).toLocaleString()}h in ${yr}.` : 'Nothing recorded yet.'),
     full ? h('div.acts', null, h('button.btn', { onclick: () => openTimer({}) }, 'Add past'), h('button.btn.go', { onclick: startTimer }, 'Start')) : null);
   const s = st.find(x => x.open) || { a: +new Date(open.started_at), b: Date.now() }, run = Date.now() - s.a, d1 = x => (x / 864e5).toFixed(1);
   const free = streaks(true).find(x => x.open), split = free && free.a > s.a;
   const rec = Math.max(0, ...st.filter(x => !x.open).map(x => x.b - x.a)), tg = targetOf(open), tl = tg && new Date(tg) - Date.now();
-  return h('section.timer.hero', null, dial([h('div.n', null, label('timer')), clockNode(Date.now() - new Date(open.started_at)), h('div.u', null, dayLine() || '')], run / (rec || run), go),
+  return h('section.timer.hero', null, full ? lockArt(open, null, { run, rec, tg }) : dial([h('div.n', null, label('timer')), clockNode(Date.now() - new Date(open.started_at)), h('div.u', null, dayLine() || '')], run / (rec || run), go),
     h('p.said', null, tg ? [h('b', null, tl > 0 ? `${durText(tl)} to go. ` : 'Target reached. '), `Target ${show(tg, open.tz, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}. `] : null,
       `Since ${show(open.started_at, open.tz, { weekday: 'long', hour: 'numeric', minute: '2-digit' })}. `, addedNow().length ? h('b', null, `${open.holder || TM('holder') || label('them')} has added ${daysText(sum(addedNow().map(a => a.hours)))}. `) : null, run >= rec ? `Longest streak ever, ${d1(run)} days.` : `Streak ${d1(run)} days, record ${d1(rec)}.`, split ? ` ${d1(Date.now() - free.a)} days since the last ${TM('release').toLowerCase()}.` : null),
     full ? [h('div.acts', null, h('button.btn', { onclick: () => openTimer(open) }, 'Edit'), h('button.btn.go', { onclick: () => stopTimer(open) }, 'Stop')),
     h('button.btn.addt', { onclick: () => openAdd(open) }, '+ Add time')] : null);
 }
 /* ---------- the lock tab ---------- */
+/* the lock tab's own picture: the streak as a bar against the record (and target), then five weeks of days, each filled by how much of it was locked */
+function lockArt(open, last, x = {}) {
+  const D = 864e5, now = Date.now();
+  const head = open ? [h('div.ln', null, label('timer')), clockNode(now - new Date(open.started_at))]
+    : [h('div.ln.off', null, `Not ${label('timer').toLowerCase()}`), last?.ended_at ? [clockNode(now - new Date(last.ended_at)), h('div.dim.small', null, 'since the last one ended')] : null];
+  let bar = null;
+  if (open && x.run) {
+    const span = Math.max(x.rec || 0, x.run, x.tg ? +new Date(x.tg) - (now - x.run) : 0) * 1.06, at = ms => `${Math.min(100, 100 * ms / span)}%`;
+    bar = h('div.sbar', { role: 'img', 'aria-label': `Streak ${(x.run / D).toFixed(1)} days${x.rec ? `, record ${(x.rec / D).toFixed(1)} days` : ''}` },
+      h('div.strk', null, h('i', { style: `width:${at(x.run)}` }), x.rec ? h('u.rec', { style: `left:${at(x.rec)}` }) : null, x.tg ? h('u.tgt', { style: `left:${at(+new Date(x.tg) - (now - x.run))}` }) : null),
+      h('div.slab', null, h('span', null, `Streak ${(x.run / D).toFixed(1)}d`), x.tg ? h('span.t', null, 'Target') : null, x.rec ? h('span', null, `Record ${(x.rec / D).toFixed(1)}d`) : null));
+  }
+  const t0 = startOf(addDay(today(), -34)), cells = [...Array(35)].map((_, i) => { const a = t0 + i * D, v = a > now ? null : timerHours(a, Math.min(a + D, now)) / Math.min(24, (Math.min(a + D, now) - a) / 36e5 || 24); return h('i', { class: i === 34 ? 'now' : '', style: v == null ? '' : `--v:${Math.min(1, v).toFixed(2)}`, title: showDay(addDay(today(), i - 34)) }); });
+  return h('div.lart', null, h('div.lhead', null, head), bar,
+    h('div.weeks', { role: 'img', 'aria-label': 'The last five weeks, each day filled by how much of it was locked' }, cells), h('div.wlab', null, h('span', null, '5 weeks ago'), h('span', null, 'Today')));
+}
 function lockPage() {
   const now = Date.now(), y = new Date().getFullYear(), jan1 = startOf(jan(y)), H = 36e5, D = 864e5, st = streaks(), done = st.filter(x => !x.open), run = st.find(x => x.open);
   const open = S.timers.find(t => !t.ended_at), free = streaks(true).find(x => x.open), rec = Math.max(0, ...done.map(x => x.b - x.a));

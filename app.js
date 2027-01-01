@@ -195,21 +195,19 @@ function dial(inner, frac, go) {
     const a = i * 360 / len, lv = p ? p.data.levels?.[i] || 1 : 1, r1 = 118 + (p ? 5 + lv * 5 : 6), now = i === n;
     o += `<path d="M${at(a, 118)}L${at(a, now ? 152 : r1)}" stroke="${now ? '#fff' : i < n || !p ? '#45454b' : '#ff4f7b'}" stroke-width="${p ? 5 : 2.5}" stroke-linecap="round"/>`;
   }
-  /* what is planned sits outside the ring as its emoji: beats, asks and themed days. Done or past ones fade. */
-  let marks = ''; const btns = [];
+  /* planned beats: a dot at their day, amber until done. Tapping a dot opens the event. */
+  const btns = [];
   if (p) {
-    const day = d => gap(p.start_on, d), items = [...(p.data.beats || []).map(b => ({ i: day(b.date), e: kind(b.kind).icon || '•', done: !!b.result || b.date < t, name: kind(b.kind).label, date: b.date, open: () => beatView(p, b) })),
-      ...Object.entries(S.set.days || {}).map(([d, nm]) => ({ i: day(d), e: '🎉', done: d < t, name: nm, date: d, open: () => dayView(d, nm) }))].filter(x => x.i >= 0 && x.i < len);
-    /* keep icons apart: each sits at its day unless that would touch the one before, then it moves along the ring */
-    const gapDeg = 31 / 176 * 180 / Math.PI, placed = [];
-    items.sort((x, y) => x.i - y.i).forEach(x => { let a = x.i * 360 / len; if (placed.length && a - placed.at(-1).a < gapDeg) a = placed.at(-1).a + gapDeg; placed.push({ ...x, a }); });
-    if (placed.length > 1) { const over = placed.at(-1).a - (placed[0].a + 360 - gapDeg); if (over > 0) placed.forEach((x, k) => x.a -= over * k / (placed.length - 1)); }
-    for (const x of placed) { const [cx, cy] = at(x.a, 176).split(' ').map(Number);
-      btns.push(h('button.dmark' + (x.done ? '.done' : ''), { style: `left:${(cx + 32) / 3.84}%;top:${(cy + 32) / 3.84}%`, 'aria-label': `${x.name}, ${showDay(x.date, { weekday: 'long', day: 'numeric', month: 'long' })}`, onclick: x.open }, x.e)); }
+    const byDay = {}; (p.data.beats || []).filter(b => kind(b.kind).scored).forEach(b => { const i = gap(p.start_on, b.date); if (i >= 0 && i < len) (byDay[i] ||= []).push(b); });
+    for (const [i, bs] of Object.entries(byDay)) {
+      const a = +i * 360 / len, [cx, cy] = at(a, 157).split(' ').map(Number), done = bs.every(b => b.result), b = bs.find(x => !x.result) || bs[0];
+      o += `<circle cx="${cx}" cy="${cy}" r="3.6" fill="${done ? '#6b6b72' : '#ffb545'}"/>`;
+      btns.push(h('button.ddot', { style: `left:${cx / 3.2}%;top:${cy / 3.2}%`, 'aria-label': `${bs.map(x => kind(x.kind).label).join(' and ')}, ${showDay(b.date, { weekday: 'long', day: 'numeric', month: 'long' })}`, onclick: () => beatView(p, b) }));
+    }
   }
   const R = 102, L = 2 * Math.PI * R;
-  o += marks + `<circle cx="${C}" cy="${C}" r="${R}" fill="none" stroke="#222226" stroke-width="4"/>` + (frac ? `<circle cx="${C}" cy="${C}" r="${R}" fill="none" stroke="#46d3bd" stroke-width="4" stroke-linecap="round" stroke-dasharray="${L}" stroke-dashoffset="${L * (1 - Math.max(.004, Math.min(1, frac)))}" transform="rotate(-90 ${C} ${C})"/>` : '');
-  const tp = document.createElement('template'); tp.innerHTML = `<svg viewBox="${p ? '-32 -32 384 384' : '0 0 320 320'}" aria-hidden="true">${o}</svg>`;
+  o += `<circle cx="${C}" cy="${C}" r="${R}" fill="none" stroke="#222226" stroke-width="4"/>` + (frac ? `<circle cx="${C}" cy="${C}" r="${R}" fill="none" stroke="#46d3bd" stroke-width="4" stroke-linecap="round" stroke-dasharray="${L}" stroke-dashoffset="${L * (1 - Math.max(.004, Math.min(1, frac)))}" transform="rotate(-90 ${C} ${C})"/>` : '');
+  const tp = document.createElement('template'); tp.innerHTML = `<svg viewBox="0 0 320 320" aria-hidden="true">${o}</svg>`;
   return h('div.dial', null, tp.content.firstChild, h('div.face', null, inner), btns);
 }
 const dayLine = () => { const p = plan(); if (!p) return null; const n = gap(p.start_on, today()), lv = p.data.levels?.[n]; return `Day ${n + 1}${lv ? `, ${PL('level').toLowerCase()} ${lv} of 5` : ''}`; };

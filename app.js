@@ -774,11 +774,11 @@ function featured() {
   const sh = S.set.posShown, cur = sh && live.find(p => p.id === sh.id && Date.now() - sh.since <= 30 * 864e5);
   return { p: cur || null, pool, live };
 }
-/* pick a new one at random: first a random group, then a random position in it, so one big group doesn't crowd out the rest */
+/* pick a new one at random from everything available */
 function rotateFeatured() {
   const { p, live } = featured(); if (p || !live.length) return;
   const recent = S.set.posRecent || [], fresh = live.filter(x => !recent.includes(x.id)), from = fresh.length ? fresh : live;
-  const groups = [...new Set(from.map(x => x.grp))], g = groups[Math.floor(Math.random() * groups.length)], inG = from.filter(x => x.grp === g), pick = inG[Math.floor(Math.random() * inG.length)];
+  const pick = from[Math.floor(Math.random() * from.length)];
   if (S.set.posShown?.id) S.set.posRecent = [S.set.posShown.id, ...recent.filter(x => x !== S.set.posShown.id)].slice(0, 12);
   S.set.posShown = { id: pick.id, since: Date.now() }; saveSettings();
 }

@@ -700,11 +700,18 @@ function posPicker(chosen, done) {
 /* pictures for many positions at once, matched by file name: Anvil.png goes on Anvil */
 function picsBox() {
   const out = h('p.dim.small', { style: 'margin:10px 4px 0' }), norm = t => pkey(t).replace(/\.[a-z0-9]+$/, '').replace(/[^a-z0-9]+/g, '');
-  const f = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true, onchange: async () => {
+  const f = h('input', { type: 'file', accept: 'image/*,.json,application/json', multiple: true, hidden: true, onchange: async () => {
+    const pack = [...f.files].find(x => /\.json$/i.test(x.name));
+    /* a picture pack: one file of { position name: picture } */
+    if (pack) { let data; try { data = JSON.parse(await pack.text()); } catch { out.textContent = 'That file could not be read.'; f.value = ''; return; }
+      const list = Object.entries(data).filter(([, v]) => typeof v === 'string' && v.startsWith('data:image/')), miss = []; let ok = 0, fail = 0;
+      for (const [n, pic] of list) { const p = S.pos.find(q => pkey(q.name) === pkey(n)); if (!p) { miss.push(n); continue; } if (p.pic === pic) { ok++; continue; }
+        const { error } = await db.from('positions').update({ pic }).eq('id', p.id); if (error) fail++; else { p.pic = pic; ok++; } out.textContent = `Saving ${ok} of ${list.length}…`; }
+      const msg = `${ok} pictures saved.${fail ? ` ${fail} did not save: check your connection and load the file again.` : ''}${miss.length ? ` No match for ${plural(miss.length, 'name')}.` : ''}`; f.value = ''; render(); toast(msg); return; }
     const files = [...f.files], miss = []; let ok = 0; out.textContent = `Saving 0 of ${files.length}…`;
     for (const x of files) { const p = S.pos.find(q => norm(q.name) === norm(x.name)); if (!p) { miss.push(x.name); continue; } if (await setPic(p, x)) ok++; out.textContent = `Saving ${ok} of ${files.length}…`; }
     out.textContent = `${ok} saved.${miss.length ? ` No match for: ${miss.join(', ')}.` : ''}`; f.value = ''; } });
-  return h('div', null, f, h('p.dim.small', { style: 'margin:0 4px 12px' }, `${S.pos.filter(p => p.pic).length} of ${S.pos.length} have one. Name each file after its position, like "Anvil.png", and choose them all at once.`), h('button.btn', { onclick: () => f.click() }, 'Add pictures'), out);
+  return h('div', null, f, h('p.dim.small', { style: 'margin:0 4px 12px' }, `${S.pos.filter(p => p.pic).length} of ${S.pos.length} have one. Name each file after its position, like "Anvil.png", and choose them all at once. A picture pack file (.json) works too.`), h('button.btn', { onclick: () => f.click() }, 'Add pictures'), out);
 }
 /* her other partners. Men: positions that need a man can be featured while you are locked. Women: girl-girl ones. Two or more: threesomes. */
 function partnerBox() {

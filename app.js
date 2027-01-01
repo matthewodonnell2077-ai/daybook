@@ -9,7 +9,7 @@ const store = { get(k) { try { return JSON.parse(localStorage.getItem(k)); } cat
 
 const S = { user: null, entries: [], open: [], timers: [], plans: [], films: [], pos: [], pics: {}, early: false, key: null, links: null, set: {}, tab: 'home', sheet: null, limit: 40, q: '' };
 const LISTS = ['list_a', 'list_c', 'list_d', 'list_b', 'list_e', 'list_f', 'list_g', 'list_h'];
-const label = k => S.set.labels?.[k] || { timer: 'Timer', me: 'Me', them: 'Them', count: 'Count', list_a: 'What', list_b: 'More detail', list_c: 'Extras', list_d: 'Where', list_e: 'Finish', list_f: 'Watched', list_g: 'Tags', list_h: 'Wearing', by: 'Started by', film: 'Film night', health: 'Daybook Health' }[k] || k;
+const label = k => S.set.labels?.[k] || { timer: 'Timer', me: 'Me', them: 'Them', count: 'Count', list_a: 'What', list_b: 'More detail', list_c: 'Extras', list_d: 'Where', list_e: 'Finish', list_f: 'Watched', list_g: 'Tags', list_h: 'Wearing', lockTab: 'Lock', by: 'Started by', film: 'Film night', health: 'Daybook Health' }[k] || k;
 
 /* ---------- small helpers ---------- */
 function h(tag, props, ...kids) {
@@ -133,10 +133,11 @@ function signIn(msg) {
 function render() {
   if (!S.user) return;
   const y = window.scrollY;
-  const page = S.tab === 'home' ? home() : S.tab === 'plan' ? planPage() : S.tab === 'trends' ? trendsPage() : S.tab === 'history' ? history_() : settings();
+  const page = S.tab === 'home' ? home() : S.tab === 'lock' ? lockPage() : S.tab === 'plan' ? planPage() : S.tab === 'trends' ? trendsPage() : S.tab === 'history' ? history_() : settings();
   const tab = (id, name, d, ex) => h('button', { onclick: () => { S.tab = id; render(); scrollTo(0, 0); }, 'aria-current': S.tab === id ? 'page' : null }, svg(d, ex), name);
   app.replaceChildren(page, h('nav.tabs', { 'aria-label': 'Main' }, h('div.bar4', null,
     tab('home', 'Today', 'M12 7.5V12l3 2', '<circle cx="12" cy="12" r="9"/>'),
+    tab('lock', label('lockTab'), 'M8 11V8a4 4 0 0 1 8 0v3', '<rect x="5" y="11" width="14" height="10" rx="3"/>'),
     tab('plan', 'Plan', 'M4 10h16M8 3.5v3M16 3.5v3', '<rect x="4" y="5" width="16" height="15" rx="4"/>'),
     tab('trends', 'Trends', 'M4 16.5l5-5.5 4 3 7-7.5M15.5 6.5H20V11'),
     tab('history', 'History', 'M5 7h14M5 12h14M5 17h9')),
@@ -198,24 +199,62 @@ function dial(inner, frac, go) {
   const R = 102, L = 2 * Math.PI * R;
   o += `<circle cx="${C}" cy="${C}" r="${R}" fill="none" stroke="#222226" stroke-width="4"/>` + (frac ? `<circle cx="${C}" cy="${C}" r="${R}" fill="none" stroke="#46d3bd" stroke-width="4" stroke-linecap="round" stroke-dasharray="${L}" stroke-dashoffset="${L * (1 - Math.max(.004, Math.min(1, frac)))}" transform="rotate(-90 ${C} ${C})"/>` : '');
   const tp = document.createElement('template'); tp.innerHTML = `<svg viewBox="0 0 320 320" aria-hidden="true">${o}</svg>`;
-  return h(p ? 'button.dial' : 'div.dial', p ? { onclick: () => { S.tab = 'plan'; render(); scrollTo(0, 0); } } : null, tp.content.firstChild, h('div.face', null, inner));
+  const to = go || (p ? 'plan' : null);
+  return h(to ? 'button.dial' : 'div.dial', to ? { onclick: () => { S.tab = to; render(); scrollTo(0, 0); } } : null, tp.content.firstChild, h('div.face', null, inner));
 }
 const dayLine = () => { const p = plan(); if (!p) return null; const n = gap(p.start_on, today()), lv = p.data.levels?.[n]; return `Day ${n + 1}${lv ? `, ${PL('level').toLowerCase()} ${lv} of 5` : ''}`; };
-function timerCard() {
+function timerCard(full) {
   const open = S.timers.find(t => !t.ended_at), st = streaks(), yr = new Date().getFullYear(), tm = x => show(x, TZ(), { hour: 'numeric', minute: '2-digit' });
   const hours = S.timers.filter(t => yearOf(t) === yr).reduce((n, t) => n + ((t.ended_at ? +new Date(t.ended_at) : Date.now()) - new Date(t.started_at)) / 36e5, 0);
   const last = S.timers[0], by = last?.ended_at && last.end_kind === 'break' ? keepUntil(last.ended_at, last.tz) : 0, brk = Date.now() < by;
-  if (!open) return h('section.timer.hero', null, dial([h('div.n.off', null, `${label('timer')}: off`), h('div.clock', null, dayLine() ? dayLine().split(',')[0] : 'Ready'), dayLine()?.includes(',') ? h('div.u', null, dayLine().split(', ')[1].replace(/^./, x => x.toUpperCase())) : null]),
+  const go = full ? null : 'lock';
+  if (!open) return h('section.timer.hero', null, dial([h('div.n.off', null, `${label('timer')}: off`), h('div.clock', null, dayLine() ? dayLine().split(',')[0] : 'Ready'), dayLine()?.includes(',') ? h('div.u', null, dayLine().split(', ')[1].replace(/^./, x => x.toUpperCase())) : null], 0, go),
     h('p.said', null, brk ? `${endText(last)}, since ${tm(last.ended_at)}. Start again ${wall(new Date(by).toISOString(), last.tz).endsWith('T00:00') ? 'before midnight' : `by ${tm(by)}`} to keep the streak.` : last ? `Last one ended ${show(last.ended_at, last.tz, { day: 'numeric', month: 'long', year: 'numeric' })}. ${Math.round(hours).toLocaleString()}h in ${yr}.` : 'Nothing recorded yet.'),
-    h('div.acts', null, h('button.btn', { onclick: () => openTimer({}) }, 'Add past'), h('button.btn.go', { onclick: startTimer }, 'Start')));
+    full ? h('div.acts', null, h('button.btn', { onclick: () => openTimer({}) }, 'Add past'), h('button.btn.go', { onclick: startTimer }, 'Start')) : null);
   const s = st.find(x => x.open) || { a: +new Date(open.started_at), b: Date.now() }, run = Date.now() - s.a, d1 = x => (x / 864e5).toFixed(1);
   const free = streaks(true).find(x => x.open), split = free && free.a > s.a;
   const rec = Math.max(0, ...st.filter(x => !x.open).map(x => x.b - x.a)), tg = targetOf(open), tl = tg && new Date(tg) - Date.now();
-  return h('section.timer.hero', null, dial([h('div.n', null, label('timer')), clockNode(Date.now() - new Date(open.started_at)), h('div.u', null, dayLine() || '')], run / (rec || run)),
+  return h('section.timer.hero', null, dial([h('div.n', null, label('timer')), clockNode(Date.now() - new Date(open.started_at)), h('div.u', null, dayLine() || '')], run / (rec || run), go),
     h('p.said', null, tg ? [h('b', null, tl > 0 ? `${durText(tl)} to go. ` : 'Target reached. '), `Target ${show(tg, open.tz, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}. `] : null,
       `Since ${show(open.started_at, open.tz, { weekday: 'long', hour: 'numeric', minute: '2-digit' })}. `, addedNow().length ? h('b', null, `${open.holder || TM('holder') || label('them')} has added ${daysText(sum(addedNow().map(a => a.hours)))}. `) : null, run >= rec ? `Longest streak ever, ${d1(run)} days.` : `Streak ${d1(run)} days, record ${d1(rec)}.`, split ? ` ${d1(Date.now() - free.a)} days since the last ${TM('release').toLowerCase()}.` : null),
-    h('div.acts', null, h('button.btn', { onclick: () => openTimer(open) }, 'Edit'), h('button.btn.go', { onclick: () => stopTimer(open) }, 'Stop')),
-    h('button.btn.addt', { onclick: () => openAdd(open) }, '+ Add time'));
+    full ? [h('div.acts', null, h('button.btn', { onclick: () => openTimer(open) }, 'Edit'), h('button.btn.go', { onclick: () => stopTimer(open) }, 'Stop')),
+    h('button.btn.addt', { onclick: () => openAdd(open) }, '+ Add time')] : null);
+}
+/* ---------- the lock tab ---------- */
+function lockPage() {
+  const now = Date.now(), y = new Date().getFullYear(), jan1 = startOf(jan(y)), H = 36e5, D = 864e5, st = streaks(), done = st.filter(x => !x.open), run = st.find(x => x.open);
+  const open = S.timers.find(t => !t.ended_at), free = streaks(true).find(x => x.open), rec = Math.max(0, ...done.map(x => x.b - x.a));
+  const d1 = ms => `${(ms / D).toFixed(1)} days`, pct = (a, b) => b ? `${Math.round(100 * a / b)}%` : '–';
+  const yr = S.timers.filter(t => +new Date(t.ended_at || now) > jan1), hrsYear = timerHours(jan1, now), hrs30 = timerHours(now - 30 * D, now), hrs365 = timerHours(now - 365 * D, now);
+  const ended = S.timers.filter(t => t.ended_at && +new Date(t.ended_at) > jan1), rel = ended.filter(t => t.end_kind === 'release'), brk = ended.filter(t => t.end_kind === 'break');
+  const all = S.timers.flatMap(t => t.added || []), addYear = all.filter(a => +new Date(a.at) > jan1);
+  /* gaps inside a streak are breaks; how long they last */
+  const sorted = [...S.timers].filter(t => t.ended_at).sort((a, b) => a.started_at < b.started_at ? -1 : 1), gaps = [];
+  sorted.forEach((t, i) => { const nx = S.timers.find(u => u.started_at > t.ended_at && +new Date(u.started_at) < keepUntil(t.ended_at, t.tz)); if (nx && +new Date(t.ended_at) > now - 365 * D) gaps.push(+new Date(nx.started_at) - new Date(t.ended_at)); });
+  const avgStreak = ms => ms.length ? sum(ms) / ms.length : 0, last12 = done.filter(x => x.b > now - 365 * D).map(x => x.b - x.a), before = done.filter(x => x.b <= now - 365 * D).map(x => x.b - x.a);
+  const stat = (big, small, more) => h('div.tr', null, h('b', null, small), h('div.v', null, h('strong', null, big)), more ? h('div.dim.small', null, more) : null);
+  /* locked hours in each of the last 12 months */
+  const months = [...Array(12)].map((_, i) => { const d = new Date(); d.setDate(1); d.setHours(0, 0, 0, 0); d.setMonth(d.getMonth() - 11 + i); const a = +d, e = new Date(d); e.setMonth(e.getMonth() + 1); return { l: show(d.toISOString(), TZ(), { month: 'narrow' }), v: timerHours(a, Math.min(+e, now)), max: (Math.min(+e, now) - a) / H }; });
+  const top = Math.max(1, ...months.map(m => m.max));
+  const bars = h('div.mbars', { role: 'img', 'aria-label': 'Locked hours in each of the last 12 months' }, months.map(m => h('div.mb', null, h('div.mbt', null, h('i', { style: `height:${100 * m.max / top}%` }, h('u', { style: `height:${m.max ? 100 * m.v / m.max : 0}%` }))), h('span', null, m.l))));
+  const topN = [...done, ...(run ? [run] : [])].sort((a, b) => (b.b - b.a) - (a.b - a.a)).slice(0, 5);
+  return h('main.page', null, h('div.top', null, h('h1', null, label('lockTab'))),
+    timerCard(true),
+    h('h2', null, 'This streak'), h('div.card.trs', null,
+      run ? [stat(d1(now - run.a), 'Length', rec ? `${pct(now - run.a, rec)} of your record, ${d1(rec)}.` : null), free && free.a > run.a ? stat(d1(now - free.a), `Since the last ${TM('release').toLowerCase()}`) : null,
+        stat(daysText(sum(addedNow().map(a => a.hours))), `Added by ${open?.holder || TM('holder') || label('them')}`, `${plural(addedNow().length, 'time')} this streak.`)]
+        : h('p.dim', { style: 'margin:0' }, `Not ${label('timer').toLowerCase()} right now.`)),
+    h('h2', null, String(y)), h('div.card.trs', null,
+      stat(`${Math.round(hrsYear).toLocaleString()}h`, `${label('timer')} hours`, `${pct(hrsYear, (now - jan1) / H)} of the year so far.`),
+      stat(`${pct(hrs30, 30 * 24)}`, 'Last 30 days', `${Math.round(hrs30)}h ${label('timer').toLowerCase()}.`),
+      stat(String(rel.length), `${TM('release') || 'Release'}s`, brk.length ? `And ${plural(brk.length, 'break')}.` : null),
+      stat(daysText(sum(addYear.map(a => a.hours))), 'Time added', `${plural(addYear.length, 'time')} this year, ${daysText(sum(all.map(a => a.hours)))} in all.`)),
+    h('h2', null, 'Last 12 months'), h('div.card', null, bars, h('p.dim.small', { style: 'margin:10px 0 0' }, `${Math.round(hrs365).toLocaleString()} hours, ${pct(hrs365, 365 * 24)} of the time. Average streak ${last12.length ? d1(avgStreak(last12)) : '–'}${before.length ? `, against ${d1(avgStreak(before))} before that` : ''}.${gaps.length ? ` Breaks averaged ${durText(avgStreak(gaps))}.` : ''}`)),
+    h('h2', null, 'Longest streaks'), h('div.list', null, topN.map((x, i) => h('div.past.wide', null, h('b', null, `${i + 1}. ${d1(x.b - x.a)}${x.open ? ' (now)' : ''}`), h('span.dim', null, show(new Date(x.a).toISOString(), TZ(), { day: 'numeric', month: 'short', year: 'numeric' }))))),
+    endStats() ? [h('h2', null, 'How they ended'), h('div.list', null, endStats())] : null,
+    h('h2', null, 'Recent'), h('div.list', null, S.timers.slice(0, 8).map(t => h('button.item', { onclick: () => openTimer(t) },
+      h('div.d', null, show(t.started_at, t.tz, { day: 'numeric' }), h('span', null, show(t.started_at, t.tz, { month: 'short' }))),
+      h('div.t', null, durText((t.ended_at ? new Date(t.ended_at) : new Date()) - new Date(t.started_at)) + (t.ended_at ? '' : ' so far')), h('div.m', null, [show(t.started_at, t.tz, { hour: 'numeric', minute: '2-digit' }), endText(t), (t.added || []).length ? `+${daysText(sum(t.added.map(a => a.hours)))} added` : null].filter(Boolean).join(' · '))))));
 }
 /* the keyholder adds time. With a target it moves the target; without one it is kept as a running total. */
 function openAdd(open, idx) {
@@ -399,19 +438,31 @@ function home() {
 }
 function history_() {
   const box = h('div'), q = h('input', { type: 'search', id: 'q', placeholder: 'Search anything, like a place or film', value: S.q, 'aria-label': 'Search history', oninput: e => { S.q = e.target.value; S.limit = 40; fill(); } });
+  const FILTERS = [['all', 'All sessions'], ['film', label('film')], ['porn', `With ${label('list_f').toLowerCase()}`], ['them', `${label('them')} started it`], ['me', `${label('me')} started it`], ['came', `${label('them')}: ${label('count').toLowerCase()}`], ['unsent', 'Not in Apple Health'], ['locks', `${label('timer')} records`]];
+  const SORTS = [['new', 'Newest first'], ['old', 'Oldest first'], ['long', 'Longest first'], ['short', 'Shortest first'], ['most', `Most ${label('count').toLowerCase()} for ${label('them')}`]];
+  const pick = (id, name, list, key) => h('label.pick', null, h('span.dim.small', null, name), h('select', { id, 'aria-label': name, onchange: e => { S[key] = e.target.value; S.limit = 40; render(); } }, list.map(([v, t]) => { const o = h('option', { value: v }, t); if ((S[key] || list[0][0]) === v) o.selected = true; return o; })));
+  const hf = S.hf || 'all', hs = S.hs || 'new';
+  const keep = { all: () => true, film: e => e.film_night, porn: e => e.list_f?.length, them: e => e.started_by === label('them'), me: e => e.started_by === label('me'), came: e => e.count_b > 0, unsent: e => !e.health_at }[hf] || (() => true);
+  const order = { new: (a, b) => a.started_at < b.started_at ? 1 : -1, old: (a, b) => a.started_at < b.started_at ? -1 : 1, long: (a, b) => (b.minutes ?? -1) - (a.minutes ?? -1), short: (a, b) => (a.minutes ?? 1e9) - (b.minutes ?? 1e9), most: (a, b) => (b.count_b || 0) - (a.count_b || 0) || (a.started_at < b.started_at ? 1 : -1) }[hs];
   const fill = () => {
+    if (hf === 'locks') {
+      const ts = [...S.timers].sort(hs === 'old' ? (a, b) => a.started_at < b.started_at ? -1 : 1 : hs === 'long' || hs === 'most' ? (a, b) => ((b.ended_at ? +new Date(b.ended_at) : Date.now()) - new Date(b.started_at)) - ((a.ended_at ? +new Date(a.ended_at) : Date.now()) - new Date(a.started_at)) : hs === 'short' ? (a, b) => ((a.ended_at ? +new Date(a.ended_at) : Date.now()) - new Date(a.started_at)) - ((b.ended_at ? +new Date(b.ended_at) : Date.now()) - new Date(b.started_at)) : (a, b) => a.started_at < b.started_at ? 1 : -1);
+      return box.replaceChildren(h('p.dim', null, plural(ts.length, 'record')), endStats() ? h('div.list', null, endStats()) : '', h('div.list', { style: 'margin-top:14px' }, ts.slice(0, S.limit).map(t => h('button.item', { onclick: () => openTimer(t) },
+        h('div.d', null, show(t.started_at, t.tz, { day: 'numeric' }), h('span', null, show(t.started_at, t.tz, { month: 'short' }))),
+        h('div.t', null, durText((t.ended_at ? new Date(t.ended_at) : new Date()) - new Date(t.started_at))), h('div.m', null, show(t.started_at, t.tz, { year: 'numeric', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' }), endText(t) ? ` · ${endText(t)}` : null)))),
+        ts.length > S.limit ? h('button.btn', { style: 'margin-top:16px', onclick: () => { S.limit += 60; fill(); } }, 'Show more') : '');
+    }
     const w = S.q.toLowerCase().split(/\s+/).filter(Boolean);
-    const rows = S.entries.filter(e => { if (!w.length) return true; const t = [...LISTS.flatMap(k => e[k] || []), e.place_name, e.address, e.film, ...(filmOf(e.film) ? [...filmOf(e.film).genres, ...filmOf(e.film).stars] : []), e.notes, e.started_by, show(e.started_at, e.tz, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })].join(' ').toLowerCase(); return w.every(x => t.includes(x)); });
-    const out = [h('p.dim', null, `${rows.length} of ${S.entries.length}`)]; let last;
-    for (const e of rows.slice(0, S.limit)) { const m = show(e.started_at, e.tz, { month: 'long', year: 'numeric' }); if (m !== last) out.push(h('h2', null, last = m), h('div.list')); out.at(-1).append(item(e)); }
+    const rows = S.entries.filter(keep).filter(e => { if (!w.length) return true; const t = [...LISTS.flatMap(k => e[k] || []), e.place_name, e.address, e.film, ...(filmOf(e.film) ? [...filmOf(e.film).genres, ...filmOf(e.film).stars] : []), e.notes, e.started_by, show(e.started_at, e.tz, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })].join(' ').toLowerCase(); return w.every(x => t.includes(x)); }).sort(order);
+    const extra = hf === 'film' ? filmStats() : hf === 'porn' ? seenStats() : null; if (extra) extra.open = true;
+    const out = [extra ? h('div.list', { style: 'margin-bottom:14px' }, extra) : null, h('p.dim', null, `${rows.length} of ${S.entries.length}`)].filter(Boolean); let last;
+    const byMonth = hs === 'new' || hs === 'old'; if (!byMonth && rows.length) out.push(h('div.list'));
+    for (const e of rows.slice(0, S.limit)) { if (byMonth) { const m = show(e.started_at, e.tz, { month: 'long', year: 'numeric' }); if (m !== last) out.push(h('h2', null, last = m), h('div.list')); } out.at(-1).append(item(e)); }
     if (rows.length > S.limit) out.push(h('button.btn', { style: 'margin-top:16px', onclick: () => { S.limit += 60; fill(); } }, 'Show more'));
     box.replaceChildren(...out);
   };
   fill();
-  const tl = h('details', null, h('summary.link', null, `${label('timer')}: ${S.timers.length} recorded`), endStats(), S.timers.map(t => h('button.item', { onclick: () => openTimer(t) },
-    h('div.d', null, show(t.started_at, t.tz, { day: 'numeric' }), h('span', null, show(t.started_at, t.tz, { month: 'short' }))),
-    h('div.t', null, durText((t.ended_at ? new Date(t.ended_at) : new Date()) - new Date(t.started_at))), h('div.m', null, show(t.started_at, t.tz, { year: 'numeric', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' }), endText(t) ? ` · ${endText(t)}` : null))));
-  return h('main.page', null, h('div.top', null, h('h1', null, 'History')), q, h('div.list.folds', null, tl, filmStats(), seenStats()), box);
+  return h('main.page', null, h('div.top', null, h('h1', null, 'History')), hf === 'locks' ? null : q, h('div.row.picks', null, pick('hf', 'Filter', FILTERS, 'hf'), pick('hs', 'Sort', SORTS, 'hs')), box);
 }
 function settings() {
   const yr = new Date().getFullYear(), num = (y, k) => h('input', { type: 'number', inputmode: 'numeric', id: `${k}${y}`, value: S.set.goals?.[y]?.[k] ?? '', onchange: e => { ((S.set.goals ||= {})[y] ||= {})[k] = +e.target.value || null; saveSettings(); } });

@@ -355,7 +355,7 @@ function item(e) {
   return h('button.item', { onclick: () => openEntry(e) },
     h('div.d', null, show(e.started_at, e.tz, { day: 'numeric' }), h('span', null, show(e.started_at, e.tz, { month: 'short' }))),
     h('div.t', null, (e.list_a || []).join(', ') || 'Entry'),
-    h('div.m', null, [show(e.started_at, e.tz, { weekday: 'short', hour: 'numeric', minute: '2-digit' }), e.minutes != null && `${e.minutes} min`, where, e.film].filter(Boolean).join(' · '), unsent ? h('span.tag', null, ' · Not in Health') : null));
+    h('div.m', null, [show(e.started_at, e.tz, { weekday: 'short', hour: 'numeric', minute: '2-digit' }), e.minutes != null && `${e.minutes} min`, (e.list_b || []).join(', '), where, e.film].filter(Boolean).join(' · '), unsent ? h('span.tag', null, ' · Not in Health') : null));
 }
 function home() {
   return h('main.page', null, h('div.top', null, h('h1', null, show(Date.now(), TZ(), { weekday: 'long' }), h('small', null, show(Date.now(), TZ(), { day: 'numeric', month: 'long' }))), h('button.round', { 'aria-label': 'Settings', onclick: () => { S.tab = 'settings'; render(); scrollTo(0, 0); } }, svg('M4 8h10M18 8h2M4 16h2M10 16h10', '<circle cx="16" cy="8" r="2"/><circle cx="8" cy="16" r="2"/>'))),

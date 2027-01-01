@@ -140,6 +140,9 @@ function render() {
 const TM = k => S.set.timer?.[k] ?? { release: 'Done', break: 'Break', kitLabel: 'Kit', kits: [], why: {} }[k];
 const endText = t => t.end_kind ? [TM(t.end_kind), (t.end_why || []).join(', ')].filter(Boolean).join(': ') : '';
 /* a target set earlier in the same streak still counts after a break */
+/* time the keyholder has added during the current streak */
+function addedNow() { const run = streaks().find(x => x.open); return run ? S.timers.filter(t => +new Date(t.started_at) >= run.a).flatMap(t => t.added || []) : []; }
+const daysText = hrs => { const d = Math.floor(hrs / 24), hh = Math.round(hrs % 24); return [d && plural(d, 'day'), hh && plural(hh, 'hour')].filter(Boolean).join(' and ') || '0 hours'; };
 function targetOf(open) {
   const run = streaks().find(x => x.open);
   return [...S.timers].filter(t => t.target_at && run && +new Date(t.started_at) >= run.a).sort((a, b) => a.started_at < b.started_at ? 1 : -1)[0]?.target_at || open.target_at;
@@ -203,8 +206,27 @@ function timerCard() {
   const rec = Math.max(0, ...st.filter(x => !x.open).map(x => x.b - x.a)), tg = targetOf(open), tl = tg && new Date(tg) - Date.now();
   return h('section.timer.hero', null, dial([h('div.n', null, label('timer')), clockNode(Date.now() - new Date(open.started_at)), h('div.u', null, dayLine() || '')], run / (rec || run)),
     h('p.said', null, tg ? [h('b', null, tl > 0 ? `${durText(tl)} to go. ` : 'Target reached. '), `Target ${show(tg, open.tz, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}. `] : null,
-      `Since ${show(open.started_at, open.tz, { weekday: 'long', hour: 'numeric', minute: '2-digit' })}. `, run >= rec ? `Longest streak ever, ${d1(run)} days.` : `Streak ${d1(run)} days, record ${d1(rec)}.`, split ? ` ${d1(Date.now() - free.a)} days since the last ${TM('release').toLowerCase()}.` : null),
-    h('div.acts', null, h('button.btn', { onclick: () => openTimer(open) }, 'Edit'), h('button.btn.go', { onclick: () => stopTimer(open) }, 'Stop')));
+      `Since ${show(open.started_at, open.tz, { weekday: 'long', hour: 'numeric', minute: '2-digit' })}. `, addedNow().length ? h('b', null, `${open.holder || TM('holder') || label('them')} has added ${daysText(sum(addedNow().map(a => a.hours)))}. `) : null, run >= rec ? `Longest streak ever, ${d1(run)} days.` : `Streak ${d1(run)} days, record ${d1(rec)}.`, split ? ` ${d1(Date.now() - free.a)} days since the last ${TM('release').toLowerCase()}.` : null),
+    h('div.acts', null, h('button.btn', { onclick: () => openTimer(open) }, 'Edit'), h('button.btn.go', { onclick: () => stopTimer(open) }, 'Stop')),
+    h('button.btn.addt', { onclick: () => openAdd(open) }, '+ Add time'));
+}
+/* the keyholder adds time. With a target it moves the target; without one it is kept as a running total. */
+function openAdd(open) {
+  const v = { d: 1, h: 0, why: [] }, note = h('textarea', { id: 'an', placeholder: 'Anything to remember about it' }), err = h('p.err', { role: 'alert' }), why = h('div.chips'), by = open.holder || TM('holder') || label('them');
+  const step = (k, name, max) => { const n = h('b', { 'aria-live': 'polite' }, v[k]), set = d => { v[k] = Math.max(0, Math.min(max, v[k] + d)); n.textContent = v[k]; }; return h('div', null, h('span.lab', null, name), h('div.step', null, h('button', { type: 'button', 'aria-label': `Less, ${name}`, onclick: () => set(-1) }, '−'), n, h('button', { type: 'button', 'aria-label': `More, ${name}`, onclick: () => set(1) }, '+'))); };
+  const opts = () => [...new Set([...(TM('addWhy') || ['Punishment', 'Tease', 'Just because']), ...v.why])];
+  const wd = () => why.replaceChildren(...opts().map(x => h('button.chip', { type: 'button', 'aria-pressed': String(v.why.includes(x)), onclick: () => { v.why = v.why.includes(x) ? v.why.filter(y => y !== x) : [...v.why, x]; wd(); } }, x)),
+    h('button.chip.new', { type: 'button', onclick: ev => { const i = h('input', { type: 'text', placeholder: 'Type it, then return', onkeydown: y => { if (y.key === 'Enter') { y.preventDefault(); i.blur(); } }, onblur: () => { const t = i.value.trim().slice(0, 40); if (t) { v.why = [...v.why, t]; const l = ((S.set.timer ||= {}).addWhy ||= [...opts().filter(x => x !== t)]); if (!l.includes(t)) { l.push(t); saveSettings(); } } wd(); } }); ev.currentTarget.replaceWith(i); i.focus(); } }, '+ New')); wd();
+  const save = async list => { const tg = targetOf(open), diff = sum(list.map(a => a.hours)) - sum((open.added || []).map(a => a.hours));
+    const row = { added: list }; if (tg) row.target_at = new Date(+new Date(tg) + diff * 36e5).toISOString();
+    const { error } = await db.from('timers').update(row).eq('id', open.id); if (error) { toast('Did not save. Check your connection.'); return false; }
+    Object.assign(open, row); return true; };
+  const past = (open.added || []).map((a, i) => h('div.kv', null, h('span.dim', null, show(a.at, open.tz, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })), h('span', null, `+${daysText(a.hours)}${a.why?.length ? `, ${a.why.join(', ')}` : ''} `, h('button.link', { onclick: async () => { if (await save(open.added.filter((_, j) => j !== i))) { closeSheet(); render(); toast('Removed'); } } }, 'Remove'))));
+  sheet('Add time', [h('p.dim', { style: 'margin:-14px 4px 18px' }, targetOf(open) ? 'Pushes the target back.' : `No target set, so this is kept as a running total of what ${by} adds.`),
+    h('div.row', null, step('d', 'Days', 60), step('h', 'Hours', 23)), h('div.f', null, h('span', null, 'Why (optional)'), why), h('label.f', null, h('span', null, 'Notes'), note), err,
+    past.length ? [h('h2', null, 'Added so far'), h('div.list', null, past)] : null],
+  async () => { const hours = v.d * 24 + v.h; if (!hours) return void (err.textContent = 'Add at least an hour.');
+    if (await save([...(open.added || []), { at: new Date().toISOString(), hours, by, ...(v.why.length ? { why: v.why } : {}), ...(note.value.trim() ? { note: note.value.trim().slice(0, 500) } : {}) }])) { closeSheet(); render(); toast(`Added ${daysText(hours)}`); } });
 }
 async function startTimer(ev) {
   ev.currentTarget.disabled = true;

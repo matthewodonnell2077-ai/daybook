@@ -585,12 +585,13 @@ function wornStats() {
 const pkey = n => (n || '').trim().toLowerCase();
 const partners = () => S.set.partners || [];
 const partnerOn = () => partners().find(p => p.on);
+const partnersOn = () => partners().filter(p => p.on);
 const amLocked = () => S.timers.some(t => !t.ended_at);
 const needsMe = p => p.who === 'both' || p.who === 'oral_him' || p.who === 'solo_him';
 const needsOther = p => p.who === 'ff' || p.who === 'group';
 /* while locked, only what he can still do, unless she has another partner for the rest */
-/* positions with another woman or a third person only come up once she has an active other partner */
-const canNow = p => needsOther(p) ? !!partnerOn() : !amLocked() || p.who === 'oral_her' || p.who === 'solo_her' || (!!partnerOn() && p.who !== 'solo_him');
+/* with another woman: once she has one active other partner. Threesomes: once she has two. */
+const canNow = p => p.who === 'group' ? partnersOn().length >= 2 : p.who === 'ff' ? !!partnerOn() : !amLocked() || p.who === 'oral_her' || p.who === 'solo_her' || (!!partnerOn() && p.who !== 'solo_him');
 function usage() { const m = new Map(); for (const e of S.entries) for (const x of e.list_b || []) { const k = pkey(x), o = m.get(k) || { n: 0, last: '' }; o.n++; if (e.started_at > o.last) o.last = e.started_at; m.set(k, o); } return m; }
 async function signPics(list) {
   const paths = list.filter(p => p.pic).map(p => p.pic); if (!paths.length || !db.storage) return;
@@ -620,7 +621,8 @@ function featured() {
   const score = p => { let x = seed >>> 0; for (const c of p.id) x = Math.imul(x ^ c.charCodeAt(0), 16777619) >>> 0; return x; };
   return { p: live.sort((a, b) => score(a) - score(b))[0], pool };
 }
-const forWho = p => partnerOn() && (needsOther(p) || amLocked() && needsMe(p)) ? `For ${label('them')} and ${partnerOn().name}` : 'Not tried yet';
+const withWho = p => p.who === 'group' ? partnersOn().slice(0, 2).map(x => x.name).join(' and ') : partnerOn()?.name;
+const forWho = p => partnerOn() && (needsOther(p) || amLocked() && needsMe(p)) ? `For ${label('them')}, ${withWho(p)}` : 'Not tried yet';
 function featCard() {
   if (!S.pos.length) return null;
   const { p, pool } = featured();
@@ -643,7 +645,7 @@ async function sharePos(p) {
   if (u) img = await new Promise(ok => { const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => ok(i); i.onerror = () => ok(null); i.src = u; });
   if (img) { const s = 620, k = Math.max(s / img.width, s / img.height); x.save(); x.beginPath(); x.roundRect((W - s) / 2, 110, s, s, 60); x.clip(); x.drawImage(img, (W - img.width * k) / 2, 110 + (s - img.height * k) / 2, img.width * k, img.height * k); x.restore(); y = 860; }
   else { x.strokeStyle = '#ff4f7b'; x.lineWidth = 14; x.lineCap = 'round'; for (let i = 0; i < 24; i++) { const a = i / 24 * Math.PI * 2, r1 = 130, r2 = 130 + (i % 3 ? 26 : 44); x.globalAlpha = i < 4 ? .35 : 1; x.beginPath(); x.moveTo(W - 250 + r1 * Math.sin(a), 330 - r1 * Math.cos(a)); x.lineTo(W - 250 + r2 * Math.sin(a), 330 - r2 * Math.cos(a)); x.stroke(); } x.globalAlpha = 1; y = 640; }
-  y = wrap(partnerOn() && (needsOther(p) || amLocked() && needsMe(p)) ? `One for you and ${partnerOn().name}?` : 'Try this one?', 46, 600, '#ff4f7b', y, 1, 70) + 30;
+  y = wrap(partnerOn() && (needsOther(p) || amLocked() && needsMe(p)) ? `One for you and ${withWho(p)}?` : 'Try this one?', 46, 600, '#ff4f7b', y, 1, 70) + 30;
   y = wrap(p.name, 104, 700, '#ffffff', y, 3, 118) + 20;
   wrap(p.about, 46, 400, 'rgba(235,235,245,.72)', y, 6, 64);
   let blob = await new Promise(ok => { try { c.toBlob(ok, 'image/png'); } catch { ok(null); } });
@@ -708,7 +710,7 @@ function partnerBox() {
   const add = () => { const n = name.value.trim().slice(0, 60); if (!n) return; (S.set.partners ||= []).push({ name: n, on: true }); saveSettings(); render(); };
   return h('div', null, partners().map((p, i) => h('div', null, h('button.sw', { 'aria-pressed': String(!!p.on), onclick: () => { p.on = !p.on; saveSettings(); render(); } }, `${p.name} is active`, h('i')), h('button.link', { onclick: () => { S.set.partners.splice(i, 1); saveSettings(); render(); } }, `Remove ${p.name}`))),
     h('p.dim.small', { style: 'margin:10px 4px 12px' }, `While one is active, the featured position can include ones for ${label('them')} and them when you are ${label('timer').toLowerCase()}, and the log screen asks who it was with.`),
-    partners().length ? null : h('div.row', null, name, h('button.btn', { style: 'flex:0 0 auto;width:auto', onclick: add }, 'Add')));
+    h('div.row', null, name, h('button.btn', { style: 'flex:0 0 auto;width:auto', onclick: add }, 'Add')));
 }
 
 /* films come from the guide app: picking one brings its genres and stars along */

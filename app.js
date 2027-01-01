@@ -25,6 +25,13 @@ function h(tag, props, ...kids) {
   return e;
 }
 const svg = (d, extra = '') => { const t = document.createElement('template'); t.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/>${extra}</svg>`; return t.content.firstChild; };
+/* new version check: index.html stamps the files with a build id; if the live one differs, reload once */
+const BUILD = (document.currentScript?.src.match(/[?&]v=([\w.-]+)/) || [])[1];
+function checkBuild() {
+  if (!BUILD) return;
+  fetch('version.txt?t=' + Date.now(), { cache: 'no-store' }).then(r => r.ok ? r.text() : '').then(t => { t = t.trim(); if (t && t !== BUILD && localStorage.getItem('reloadedFor') !== t) { localStorage.setItem('reloadedFor', t); location.reload(); } }).catch(() => {});
+}
+checkBuild(); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkBuild(); });
 let toastT;
 function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 3200); }
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;

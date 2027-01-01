@@ -660,7 +660,7 @@ function headed() {
 function trendsPage() {
   const rows = trendRows(), y = today().slice(0, 4), grp = (t, rs) => rs.length ? [h('h2', null, t), h('div.card.trs', null, rs.map(m => h('div.tr', null, h('b', null, m.n), h('div.v', null, h('strong', null, m.u(m.x).split(' ')[0]), h('span.dim', null, m.u(m.x).split(' ').slice(1).join(' ')), arrow(m.dir)), h('div.cmp' + (m.n === label('timer') ? '.t' : ''), { 'aria-hidden': 'true' }, h('i', { style: `width:${100 * m.x / Math.max(m.x, m.y, 1e-9)}%` }), h('i.w', { style: `width:${100 * m.y / Math.max(m.x, m.y, 1e-9)}%` })), h('div.dim.small', null, `Was ${m.u(m.y)}`))))] : null, pj = headed();
   return h('main.page', null, h('div.top', null, h('h1', null, 'Trends')), h('p.dim', { style: 'margin:-10px 4px 0' }, 'Your last 90 days against the year before them.'),
-    rows.length ? [grp('Changing', rows.filter(m => m.dir)), grp('Steady', rows.filter(m => !m.dir))] : h('p.card', null, 'Trends show once there are 60 logged days on each side.'),
+    rows.length ? [grp('Going up', rows.filter(m => m.dir > 0)), grp('Going down', rows.filter(m => m.dir < 0)), grp('Steady', rows.filter(m => !m.dir))] : h('p.card', null, 'Trends show once there are 60 logged days on each side.'),
     pj.length ? [h('h2', null, `Where ${y} is heading`), h('div.card.trs', null, pj)] : null,
     wornStats(),
     h('h2', null, 'Through the year'), h('div.chips', { style: 'margin-bottom:12px' }, Object.entries(CHARTS()).map(([k, [n]]) => h('button.chip', { type: 'button', 'aria-pressed': String((S.chart || 'sessions') === k), onclick: () => { S.chart = k; render(); } }, n))), yearChart(),

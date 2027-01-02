@@ -333,9 +333,44 @@ function lockPage() {
       stat(daysText(sum(addYear.map(a => a.hours))), 'Time added', `${plural(addYear.length, 'time')} this year, ${daysText(sum(all.map(a => a.hours)))} in all.`)),
     h('h2', null, 'Last 12 months'), h('div.card', null, bars, h('p.dim.small', { style: 'margin:10px 0 0' }, `${Math.round(hrs365).toLocaleString()} hours, ${pct(hrs365, 365 * 24)} of the time. Average streak ${last12.length ? d1(avgStreak(last12)) : '–'}${before.length ? `, against ${d1(avgStreak(before))} before that` : ''}.${gaps.length ? ` Breaks averaged ${durText(avgStreak(gaps))}.` : ''}`)),
     h('h2', null, 'Sleep'), sleepBox(),
+    lockRecordsBox(),
     h('h2', null, 'Longest streaks'), h('div.list', null, topN.map((x, i) => h('div.past.wide', null, h('b', null, `${i + 1}. ${d1(x.b - x.a)}${x.open ? ' (now)' : ''}`), h('span.dim', null, show(new Date(x.a).toISOString(), TZ(), { day: 'numeric', month: 'short', year: 'numeric' }))))),
     endStats() ? [h('h2', null, 'How they ended'), h('div.list', null, endStats())] : null,
     h('h2', null, 'Recent'), h('div.list', null, lockGroups().slice(0, 8).map(lockRow)));
+}
+/* ---------- lock records: gold, silver, bronze. On a tie the earlier one keeps the place ---------- */
+let lrCache = null;
+function lockRecords() {
+  const key = S.timers.map(t => t.id + (t.ended_at || '') + (t.added || []).length).join() + S.entries.length + Math.floor(Date.now() / 36e5);
+  if (lrCache?.key === key) return lrCache.out;
+  const gs = lockGroups(), c = label('count').toLowerCase(), them = label('them'), L = label('timer').toLowerCase(), D = 864e5, when = g => show(g.ts[0].started_at, g.ts[0].tz, { day: 'numeric', month: 'short', year: 'numeric' });
+  const per = (name, step, fmt) => { if (!S.timers.length) return []; const first = Math.min(...S.timers.map(t => +new Date(t.started_at))), out = [];
+    let d = step(dateIn(first, TZ()), 0); while (startOf(d) <= Date.now()) { const n = step(d, 1), v = timerHours(startOf(d), Math.min(startOf(n), Date.now())); if (v > 0) out.push({ v, t: startOf(d), when: fmt(d) }); d = n; } return out; };
+  const weeks = per('week', (d, n) => n ? addDay(d, 7) : sunday(d), d => `Week of ${showDay(d, { day: 'numeric', month: 'short', year: 'numeric' })}`);
+  const months = per('month', (d, n) => n ? (d.slice(5, 7) === '12' ? `${+d.slice(0, 4) + 1}-01-01` : `${d.slice(0, 4)}-${String(+d.slice(5, 7) + 1).padStart(2, '0')}-01`) : d.slice(0, 8) + '01', d => showDay(d.slice(0, 8) + '15', { month: 'long', year: 'numeric' }));
+  const years = per('year', (d, n) => n ? `${+d.slice(0, 4) + 1}-01-01` : d.slice(0, 4) + '-01-01', d => d.slice(0, 4));
+  const inLock = g => S.entries.filter(e => +new Date(e.started_at) >= g.a && +new Date(e.started_at) <= g.b);
+  const lockItems = f => gs.map(g => ({ v: f(g), t: g.a, when: when(g), g })).filter(x => x.v > 0);
+  const hrs = v => `${Math.round(v).toLocaleString()}h`;
+  const defs = [
+    { k: 'long', n: `Longest time ${L}`, items: lockItems(g => g.on / 36e5), f: v => durText(v * 36e5), card: v => `${durText(v * 36e5)} ${L}` },
+    { k: 'her', n: `Most ${c} for ${them} in one lock`, items: lockItems(g => sum(inLock(g).map(e => e.count_b || 0))), f: v => `${v} ${c}`, card: v => `${v} ${c} for ${them} while ${label('me')} stayed ${L}` },
+    { k: 'add', n: 'Most time added to one lock', items: lockItems(g => sum(g.ts.flatMap(t => (t.added || []).map(a => a.hours)))), f: v => daysText(v), card: v => `${daysText(v)} added to one lock` },
+    { k: 'wk', n: `Most hours ${L} in a week`, items: weeks, f: hrs, card: v => `${hrs(v)} ${L} in a week` },
+    { k: 'mo', n: `Most hours ${L} in a month`, items: months, f: hrs, card: v => `${hrs(v)} ${L} in a month` },
+    { k: 'yr', n: `Most hours ${L} in a year`, items: years, f: hrs, card: v => `${hrs(v)} ${L} in a year` }];
+  const out = defs.map(r => { const top = [...r.items].sort((a, b) => b.v - a.v || a.t - b.t).slice(0, 3), g0 = top[0], before = g0 ? r.items.filter(x => x.t < g0.t) : [];
+    return { ...r, top, prev: before.length ? Math.max(...before.map(x => x.v)) : null }; }).filter(r => r.top.length);
+  lrCache = { key, out }; return out;
+}
+function lockRecordView(r) {
+  sheet(r.n, [h('div.list', null, r.top.map((x, i) => h('div.recrow', null, h('div', null, h('b', null, `${MEDAL[i]} ${r.f(x.v)}`)), h('div.dim.small', null, `${x.when}${!i && r.prev ? `. The old best was ${r.f(r.prev)}.` : ''}`),
+    !i ? h('button.btn.addt', { onclick: () => shareCard({ emoji: '🏆', kicker: 'New record', title: r.card(x.v), body: `${x.when}.${r.prev ? ` The old best was ${r.f(r.prev)}.` : ''}`, file: 'Record' }) }, `Send to ${label('them')}`) : null)))], closeSheet, closeSheet, 'Done');
+}
+function lockRecordsBox() {
+  const rs = lockRecords(); if (!rs.length) return null;
+  return [h('h2', null, 'Records'), h('div.list', null, rs.map(r => h('button.item', { onclick: () => lockRecordView(r) }, h('div.d', null, '🥇'), h('div.t', null, r.f(r.top[0].v)),
+    h('div.m', null, [r.n, r.top[0].when, ...r.top.slice(1).map((x, i) => `${MEDAL[i + 1]} ${r.f(x.v)}`)].join(' · ')))))];
 }
 /* one row per lock, however many maintenance unlocks it had */
 function lockRow(g) {
@@ -344,7 +379,7 @@ function lockRow(g) {
   const unl = Object.entries(kinds).map(([k, n]) => `${n} ${k.toLowerCase()} unlock${n === 1 ? '' : 's'}`).join(', '), add = sum(g.ts.flatMap(t => (t.added || []).map(a => a.hours)));
   return h('button.item', { onclick: () => g.ts.length > 1 ? lockParts(g) : openTimer(t0) },
     h('div.d', null, show(t0.started_at, t0.tz, { day: 'numeric' }), h('span', null, show(t0.started_at, t0.tz, { month: 'short' }))),
-    h('div.t', null, durText(g.on) + (g.open ? ' so far' : '')),
+    h('div.t', null, (() => { const p = lockRecords().flatMap(r => r.top.map((x, i) => x.g?.a === g.a ? i : 9)); const m = Math.min(9, ...p); return m < 3 ? MEDAL[m] + ' ' : ''; })(), durText(g.on) + (g.open ? ' so far' : '')),
     h('div.m', null, [show(t0.started_at, t0.tz, { hour: 'numeric', minute: '2-digit' }), unl ? `${unl} (${durText(sum(g.gaps))} off)` : null, last.ended_at ? endText(last) : null, add ? `+${daysText(add)} added` : null].filter(Boolean).join(' · ')));
 }
 function lockParts(g) {
@@ -993,8 +1028,8 @@ function filmStats() {
    Session records, plus day, week and month records. Each has gold, silver and bronze: higher value first, on a tie the earlier one keeps the place.
    A day, week or month record shows on the last session of that period. */
 const MEDAL = ['🥇', '🥈', '🥉'], PLACE = ['1st', '2nd', '3rd'];
-const monday = d => addDay(d, -((new Date(d + 'T12:00:00Z').getUTCDay() + 6) % 7));
-const SCOPES = { session: [e => e.id, 'one session'], day: [e => dayOf(e), 'a day'], week: [e => monday(dayOf(e)), 'a week'], month: [e => dayOf(e).slice(0, 7), 'a month'] };
+const sunday = d => addDay(d, -new Date(d + 'T12:00:00Z').getUTCDay());
+const SCOPES = { session: [e => e.id, 'one session'], day: [e => dayOf(e), 'a day'], week: [e => sunday(dayOf(e)), 'a week'], month: [e => dayOf(e).slice(0, 7), 'a month'] };
 function RECS() {
   const c = label('count').toLowerCase(), them = label('them'), per = [];
   for (const s of ['day', 'week', 'month']) per.push(
@@ -1026,11 +1061,11 @@ function recordCard(e, x) {
 }
 function recordsBox() {
   if (!S.entries.length) return null;
-  const { rs, top } = podium(), lk = lockGroups().sort((a, b) => b.on - a.on)[0], short = (r, v) => r.f(v).replace(/ .*/, m => /\d/.test(m) ? m : '');
+  const { rs, top } = podium(), short = (r, v) => r.f(v).replace(/ .*/, m => /\d/.test(m) ? m : '');
   return [h('h2', null, 'Records'), h('div.list', null,
     rs.filter(r => top[r.k].length).map(r => h('button.item', { onclick: () => viewEntry(top[r.k][0].es.at(-1)) }, h('div.d', null, '🥇'), h('div.t', null, r.f(top[r.k][0].v)),
       h('div.m', null, [r.n, whenOf(top[r.k][0]), ...top[r.k].slice(1).map((g, i) => `${MEDAL[i + 1]} ${short(r, g.v)}`)].join(' · ')))),
-    lk ? h('div.item', null, h('div.d', null, '🥇'), h('div.t', null, durText(lk.on) + (lk.open ? ' (now)' : '')), h('div.m', null, `Longest time ${label('timer').toLowerCase()} · ${show(lk.ts[0].started_at, lk.ts[0].tz, { day: 'numeric', month: 'short', year: 'numeric' })}`)) : null)];
+    h('p.dim.small', null, `${label('timer')} records are on the ${label('lockTab')} tab.`))];
 }
 function viewEntry(e) {
   const kv = (k, v) => v == null || v === '' || (Array.isArray(v) && !v.length) ? null : h('div.kv', null, h('span.dim', null, k), h('span', null, Array.isArray(v) ? v.join(', ') : String(v)));

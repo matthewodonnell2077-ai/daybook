@@ -902,9 +902,17 @@ async function sharePos(p) {
   return shareCard({ pic: picUrl(p), kicker, title: p.name, body: p.about, file: p.name });
 }
 /* a picture card to send from the share sheet: optional picture (or an emoji), a coloured line, a big title and a few lines of text */
-async function drawCard({ pic, emoji, kicker, title, body }) {
+async function drawCard({ pic, emoji, kicker, title, body, lines }) {
   const W = 1080, H = 1350, c = document.createElement('canvas'), x = c.getContext('2d'), F = '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
   c.width = W; c.height = H; x.fillStyle = '#000'; x.fillRect(0, 0, W, H);
+  if (lines) { /* a session's records: kicker, date, then one line per medal */
+    x.textBaseline = 'alphabetic'; x.fillStyle = '#ff4f7b'; x.font = `600 46px ${F}`; x.fillText(kicker, 90, 170);
+    x.fillStyle = '#fff'; x.font = `700 84px ${F}`; x.fillText(title, 90, 270);
+    const n = lines.length, step = Math.min(160, (H - 400) / n), k = step / 160; let y = 400 + 60 * k;
+    for (const [big, small] of lines) { x.fillStyle = '#fff'; x.font = `700 ${Math.round(66 * k)}px ${F}`; x.fillText(big, 90, y); x.fillStyle = 'rgba(235,235,245,.72)'; x.font = `400 ${Math.round(36 * k)}px ${F}`;
+      let t = small; while (x.measureText(t).width > W - 160 && t.length > 10) t = t.slice(0, -2); x.fillText(t === small ? t : t.trimEnd() + '…', 90, y + 50 * k); y += step; }
+    return c;
+  }
   const wrap = (t, size, weight, color, y, max, lh) => { x.font = `${weight} ${size}px ${F}`; x.fillStyle = color; let line = '', n = 0; for (const w of (t || '').split(/\s+/)) { const tryL = line ? line + ' ' + w : w; if (x.measureText(tryL).width > W - 180 && line) { x.fillText(line, 90, y); y += lh; line = w; if (++n >= max - 1) break; } else line = tryL; } if (line) { x.fillText(line, 90, y); y += lh; } return y; };
   let y = 200, img = null; const u = pic;
   if (u) img = await new Promise(ok => { const i = new Image(); if (!u.startsWith('data:')) i.crossOrigin = 'anonymous'; i.onload = () => ok(i); i.onerror = () => ok(null); i.src = u; });
@@ -1064,19 +1072,36 @@ function podium() {
 function recordAlerts() {
   const out = [], { rs, top } = podium();
   for (const r of rs) { const g = top[r.k][0]; if (!g) continue; const e = g.es.at(-1), x = podium().of.get(e.id)?.find(y => y.r.k === r.k && !y.place); if (!x) continue;
-    out.push({ key: `s|${r.k}|${g.key}`, at: +new Date(e.started_at), title: recordTitle(x), body: `${whenOf(g)}.${x.prev ? ` The old best was ${r.f(x.prev)}.` : ''}`, open: () => viewEntry(e) }); }
+    out.push({ key: `s|${r.k}|${g.key}`, at: +new Date(e.started_at), e, title: recordTitle(x) }); }
   for (const r of lockRecords()) { const x = r.top[0];
     out.push({ key: `l|${r.k}|${x.t}`, at: x.end || x.t, title: r.card(x.v), body: `${x.when}.${r.prev ? ` The old best was ${r.f(r.prev)}.` : ''}`, open: () => lockRecordView(r) }); }
   if (!S.set.recSeen) { S.set.recSeen = out.filter(a => a.at < Date.now() - 36 * 36e5).map(a => a.key); saveSettings(); }
-  return out.filter(a => !S.set.recSeen.includes(a.key));
+  /* session records are grouped: one notification per session, opening its card */
+  const fresh = out.filter(a => !S.set.recSeen.includes(a.key)), bySes = new Map(), rest = [];
+  for (const a of fresh) a.e ? (bySes.get(a.e.id) || bySes.set(a.e.id, []).get(a.e.id)).push(a) : rest.push(a);
+  return [...[...bySes.values()].map(as => ({ keys: as.map(a => a.key), title: as.length > 1 ? `${as.length} new records, ${show(as[0].e.started_at, as[0].e.tz, { weekday: 'long' })}` : as[0].title, session: as[0].e })), ...rest.map(a => ({ ...a, keys: [a.key] }))];
 }
 function recordAlert(a) {
-  const seen = () => { S.set.recSeen = [...S.set.recSeen, a.key].slice(-300); saveSettings(); };
+  const seen = () => { S.set.recSeen = [...S.set.recSeen, ...a.keys].slice(-300); saveSettings(); };
   const card = { emoji: '🏆', kicker: 'New record', title: a.title, body: a.body, file: 'Record' };
-  return h('button.card.due.recal', { onclick: () => { seen(); const img = h('img.cardpv', { alt: `${a.title}. ${a.body}` }); drawCard(card).then(c => { img.src = c.toDataURL('image/png'); });
+  return h('button.card.due.recal', { onclick: () => { seen(); if (a.session) return openSessionCard(a.session); const img = h('img.cardpv', { alt: `${a.title}. ${a.body}` }); drawCard(card).then(c => { img.src = c.toDataURL('image/png'); });
     sheet('🏆 New record', [img, h('button.btn', { style: 'margin-top:14px', onclick: () => { closeSheet(); a.open(); } }, 'See the details')],
     () => shareCard(card), () => { closeSheet(); render(); }, `Send to ${label('them')}`); } },
     h('b', null, `🏆 New record`), h('div', null, a.title), h('div.dim.small', null, 'Tap to open and share'));
+}
+const recordLine = (x, short) => {
+  const best = podium().top[x.r.k][0], n = x.r.n.replace(/^./, c => c.toLowerCase()),
+    when = x.r.scope === 'session' || (short && x.r.scope === 'day') ? '' : short ? `, ${x.r.scope === 'week' ? 'week of ' + showDay(x.g.key, { day: 'numeric', month: 'short' }) : showDay(x.g.key + '-15', { month: 'long' })}` : `, ${whenOf(x.g)}`;
+  if (x.place && x.v === best.v) return `Equals the record${when}. ${whenOf(best)} got there first.`;
+  return `${PLACE[x.place]}: ${n}${when}.${x.place ? ` The best is ${x.r.f(best.v)}.` : x.prev ? ` The old best was ${x.r.f(x.prev)}.` : ''}`;
+};
+const sessionMedals = e => [...(podium().of.get(e.id) || [])].sort((a, b) => a.place - b.place || podium().rs.indexOf(a.r) - podium().rs.indexOf(b.r));
+const sessionCard = e => { const ms = sessionMedals(e); return { kicker: ms.some(x => !x.place) ? 'New record' : 'Records', title: show(e.started_at, e.tz, { weekday: 'long', day: 'numeric', month: 'long' }), file: 'Records',
+  lines: ms.map(x => [`${MEDAL[x.place]} ${x.r.f(x.v)}`, recordLine(x, true)]) }; };
+/* the session's card: a preview, then send */
+function openSessionCard(e) {
+  const card = sessionCard(e), img = h('img.cardpv', { alt: card.lines.map(l => l.join('. ')).join('. ') }); drawCard(card).then(c => { img.src = c.toDataURL('image/png'); });
+  sheet('🏆 Records', [img, h('button.btn', { style: 'margin-top:14px', onclick: () => { closeSheet(); viewEntry(e); } }, 'See the session')], () => shareCard(card), () => { closeSheet(); render(); }, `Send to ${label('them')}`);
 }
 const recordTitle = x => `${x.r.f(x.v)} in ${SCOPES[x.r.scope][1]}`.replace(/^(\d+h \d+m|\d+m) in one session$/, '$1, our longest session');
 function recordCard(e, x) {
@@ -1096,9 +1121,9 @@ function viewEntry(e) {
   const f = e.film && filmOf(e.film), place = [e.place_name, e.address && e.address !== e.place_name ? e.address : null].filter(Boolean).join(', ');
   sheet(show(e.started_at, e.tz, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }), [
     h('p.dim', { style: 'margin:-14px 4px 18px' }, [show(e.started_at, e.tz, { hour: 'numeric', minute: '2-digit' }), e.minutes != null ? `${e.minutes} min` : null].filter(Boolean).join(', ')),
-    (podium().of.get(e.id) || []).length ? [h('h2', { style: 'margin-top:0' }, 'Records'), h('div.list', null, podium().of.get(e.id).sort((a, b) => a.place - b.place).map(x => h('div.recrow', null,
-      h('div', null, h('b', null, `${MEDAL[x.place]} ${x.r.f(x.v)}`)), h('div.dim.small', null, `${PLACE[x.place]}: ${x.r.n.replace(/^./, c => c.toLowerCase())}${x.r.scope === 'session' ? '' : `, ${whenOf(x.g)}`}.${x.place ? ` The best is ${x.r.f(podium().top[x.r.k][0].v)}.` : x.prev ? ` The old best was ${x.r.f(x.prev)}.` : ''}`),
-      null)))] : null,
+    sessionMedals(e).length ? [h('h2', { style: 'margin-top:0' }, 'Records'), h('div.list', null, sessionMedals(e).map(x => h('div.recrow', null,
+      h('div', null, h('b', null, `${MEDAL[x.place]} ${x.r.f(x.v)}`)), h('div.dim.small', null, recordLine(x))))),
+      h('button.btn.addt', { onclick: () => { closeSheet(); openSessionCard(e); } }, 'Records card')] : null,
     pos.length ? [h('h2', { style: 'margin-top:0' }, label('list_b')), h('div.list', null, pos.map(p => h('div.vpos', null, picNode(p, true), h('div', null, h('b', null, p.name), p.about ? h('p.dim', null, p.about) : null))))] : null,
     h('h2', null, 'Details'), h('div.list', null, [
       kv(label('list_a'), e.list_a), kv(label('by'), e.started_by), e.partner ? kv('With', e.partner) : null,

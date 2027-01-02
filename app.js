@@ -969,7 +969,7 @@ function viewEntry(e) {
       kv(label('list_a'), e.list_a), kv(label('by'), e.started_by), e.partner ? kv('With', e.partner) : null,
       kv(`${label('them')}: ${label('count')}`, e.count_b), kv(`${label('me')}: ${label('count')}`, e.count_a),
       kv(label('list_e'), e.list_e), kv(label('list_c'), e.list_c), kv(label('list_h'), e.list_h), kv(label('list_f'), e.list_f), kv(label('list_g'), e.list_g),
-      e.film_night ? kv(label('film'), e.film || 'Yes') : null, f ? kv('Film details', filmLine(f)) : null,
+      e.film_night ? kv(label('film'), e.film || 'Yes') : e.film ? kv('Film', e.film) : null, f ? kv('Film details', filmLine(f)) : null,
       kv(label('list_d'), e.list_d), kv('Place', place), kv('Notes', e.notes),
       kv('Apple Health', e.health_at ? 'Sent' : 'Not sent yet')].filter(Boolean))
   ], () => openEntry(e), closeSheet, 'Edit');
@@ -980,7 +980,10 @@ function openEntry(e, draft) {
   v.tz = tz;
   if (isNew && !draft) v.start = wall(new Date(Date.now() - (v.minutes || 0) * 6e4).toISOString(), tz); else if (!isNew) v.start = wall(e.started_at, tz);
   let touchedStart = !!draft || !isNew;
-  const keep = () => { if (isNew) store.set('draft', v); };
+  /* a film can be picked on a movie night, or any time a porn movie was on */
+  const wantsFilm = () => !!v.film_night || !!(S.set.filmTag && (v.list_f || []).includes(S.set.filmTag));
+  let filmBox;
+  const keep = () => { if (filmBox) filmBox.hidden = !wantsFilm(); if (isNew) store.set('draft', v); };
   const err = h('p.err', { role: 'alert' });
 
   const start_ = h('input', { type: 'datetime-local', id: 'start', value: v.start, oninput: x => { v.start = x.target.value; touchedStart = true; keep(); } });
@@ -998,9 +1001,9 @@ function openEntry(e, draft) {
     draw(); return h('div.f', null, h('span', null, label(k)), wrap);
   };
   /* film night */
-  const filmBox = h('div', { hidden: !v.film_night }, filmPicker(v, keep));
+  filmBox = h('div', { hidden: !wantsFilm() }, filmPicker(v, keep));
   let seen_ = chips('list_f', 6);
-  const filmSw = h('button.sw', { type: 'button', 'aria-pressed': String(!!v.film_night), onclick: () => { v.film_night = !v.film_night; const ft = S.set.filmTag; if (ft && v.film_night && !(v.list_f ||= []).includes(ft)) { v.list_f = [...v.list_f, ft]; seen_.replaceWith(seen_ = chips('list_f', 6)); } filmSw.setAttribute('aria-pressed', String(v.film_night)); filmBox.hidden = !v.film_night; keep(); } }, label('film'), h('i'));
+  const filmSw = h('button.sw', { type: 'button', 'aria-pressed': String(!!v.film_night), onclick: () => { v.film_night = !v.film_night; const ft = S.set.filmTag; if (ft && v.film_night && !(v.list_f ||= []).includes(ft)) { v.list_f = [...v.list_f, ft]; seen_.replaceWith(seen_ = chips('list_f', 6)); } filmSw.setAttribute('aria-pressed', String(v.film_night)); keep(); } }, label('film'), h('i'));
   /* place */
   const pn = h('input', { type: 'text', id: 'pn', placeholder: 'Name', value: v.place_name || '', oninput: x => { v.place_name = x.target.value; keep(); } }), pa = h('input', { type: 'text', id: 'pa', placeholder: 'Address', value: v.address || '', style: 'margin-top:8px', oninput: x => { v.address = x.target.value; keep(); } }), note = h('p.dim.small', { style: 'margin:8px 0' });
   const setPlace = p => { Object.assign(v, p); pn.value = v.place_name || ''; pa.value = v.address || ''; keep(); };
@@ -1026,7 +1029,7 @@ function openEntry(e, draft) {
     const at = fromWall(v.start, tz);
     if (new Date(at) > Date.now() + 6e4) return void (err.textContent = 'That start time is in the future.');
     const uniq = k => [...new Set(v[k] || [])];
-    const row = { state: null, started_at: at, tz, minutes: v.minutes, started_by: v.started_by, partner: v.partner || null, count_a: v.count_a, count_b: v.count_b, list_a: uniq('list_a'), list_b: uniq('list_b'), list_c: uniq('list_c'), list_d: uniq('list_d'), list_e: uniq('list_e'), list_f: uniq('list_f'), list_g: uniq('list_g'), list_h: uniq('list_h'), film_night: !!v.film_night, film: v.film_night && v.film?.trim() || null, notes: v.notes?.trim() || null, place_name: v.place_name?.trim() || null, address: v.address?.trim() || null, lat: v.lat ?? null, lng: v.lng ?? null };
+    const row = { state: null, started_at: at, tz, minutes: v.minutes, started_by: v.started_by, partner: v.partner || null, count_a: v.count_a, count_b: v.count_b, list_a: uniq('list_a'), list_b: uniq('list_b'), list_c: uniq('list_c'), list_d: uniq('list_d'), list_e: uniq('list_e'), list_f: uniq('list_f'), list_g: uniq('list_g'), list_h: uniq('list_h'), film_night: !!v.film_night, film: wantsFilm() && v.film?.trim() || null, notes: v.notes?.trim() || null, place_name: v.place_name?.trim() || null, address: v.address?.trim() || null, lat: v.lat ?? null, lng: v.lng ?? null };
     const { data, error } = isNew ? await db.from('entries').insert(row).select().single() : await db.from('entries').update(row).eq('id', e.id).select().single();
     if (error) return void (err.textContent = 'Did not save. Nothing is lost: check your connection and tap Save again.');
     S.entries = [data, ...S.entries.filter(x => x.id !== data.id)].sort((a, b) => a.started_at < b.started_at ? 1 : -1);

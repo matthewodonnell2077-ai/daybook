@@ -11,6 +11,8 @@ const M={
  sleep:{n:'Sleep',u:'h',d:1,agg:'sum',lag:0,say:'night before'},hrv:{n:'HRV',u:'ms',agg:'avg',lag:1,say:'day before'},rhr:{n:'Resting heart rate',u:'bpm',agg:'avg',lag:1,say:'day before'},
  weight:{n:'Bodyweight',u:'kg',d:1,agg:'avg'},fat:{n:'Body fat',u:'%',d:1,agg:'avg'},vo2:{n:'VO2 max',u:'',d:1,agg:'avg'},resp:{n:'Breathing rate',u:'/min',d:1,agg:'avg',lag:1,say:'day before'},
  steps:{n:'Steps',u:'',agg:'sum',lag:1,say:'day before'},move:{n:'Active energy',u:'kJ',agg:'sum',lag:1,say:'day before'},
+ out:{n:'Other training',u:'min',agg:'sum',lag:1,say:'day before'},walkhr:{n:'Walking heart rate',u:'bpm',agg:'avg',lag:1,say:'day before'},
+ exmin:{n:'Exercise minutes',u:'min',agg:'sum'},stand:{n:'Stand hours',u:'h',agg:'sum'},dist:{n:'Distance on foot',u:'km',d:1,agg:'sum'},recov:{n:'Heart rate recovery',u:'bpm',agg:'avg'},
  kj:{n:'Energy eaten',u:'kJ',agg:'sum',lag:1,say:'day before',food:1},protein:{n:'Protein',u:'g',agg:'sum',lag:1,say:'day before',food:1},carbs:{n:'Carbs',u:'g',agg:'sum',lag:1,say:'day before',food:1},fats:{n:'Fat eaten',u:'g',agg:'sum',lag:1,say:'day before',food:1},
  satfat:{n:'Saturated fat',u:'g',d:1,agg:'sum',food:1},mono:{n:'Monounsaturated fat',u:'g',d:1,agg:'sum',food:1},poly:{n:'Polyunsaturated fat',u:'g',d:1,agg:'sum',food:1},sugar:{n:'Sugar',u:'g',agg:'sum',food:1},sodium:{n:'Sodium',u:'mg',agg:'sum',food:1},potassium:{n:'Potassium',u:'mg',agg:'sum',food:1},magnesium:{n:'Magnesium',u:'mg',agg:'sum',food:1},
  fibre:{n:'Fibre',u:'g',agg:'sum',lag:1,say:'day before',food:1},water:{n:'Water',u:'mL',agg:'sum',lag:1,say:'day before',food:1},alcohol:{n:'Alcohol',u:'mL',agg:'sum',lag:1,say:'day before',food:1}};
@@ -18,7 +20,7 @@ const GR={Presses:['bench','ohp','incline','hammer','sachest','sashoulder','satr
 const ME={shoulders:'Shoulders',bicep:'Bicep',waist:'Waist',hips:'Hips'};
 const LS={get(k){try{return JSON.parse(localStorage.getItem('ll_'+k))}catch{return null}},set(k,v){try{localStorage.setItem('ll_'+k,JSON.stringify(v))}catch{}}};
 let db=null,prog=LS.get('prog'),hist=[],sess=[],meas=[],hdocs={},H={},tab='train',draft=LS.get('draft'),sel=null,nexts=null,shown=12,tEnd=0,tInt,beeped=true,ac;
-let feed=LS.get('feed')||{},signals=LS.get('sig')||[],lift='bench',lmode='e1',hgrp='body',hmet='sleep',hrange=90,grp='Presses',cmet=null,started={};
+let feed=LS.get('feed')||{},signals=LS.get('sig')||[],wk=LS.get('wk')||[],gym={},other=[],lview='gym',lift='bench',lmode='e1',hgrp='body',hmet='sleep',hrange=90,grp='Presses',cmet=null,started={};
 const all=()=>[...hist,...sess].sort((a,b)=>a.date<b.date?1:a.date>b.date?-1:(b.saved||0)-(a.saved||0));
 const say=(t,keep)=>{$('msg').hidden=!t;$('msg').textContent=t||'';clearTimeout(say.t);if(t&&!keep)say.t=setTimeout(()=>$('msg').hidden=true,6000)};
 const defs=()=>{const o={};if(prog)for(const d of prog.order)for(const e of prog.days[d])o[e.k]=e;return o};
@@ -160,16 +162,28 @@ function lifts(){
  const a=P[0],b=P.at(-1),m=P.length?Math.max(...P.map(p=>p.y)):0,g=prog?.goals?.[lift];
  $('lfig').innerHTML=P.length?[['Now',b.y],['Best',m],g&&(lmode==='e1'||lmode==='top')?['Goal',g]:['Since first',b.y-a.y]].map(([n,v])=>`<div><div class="n">${n==='Since first'&&v>0?'+':''}${nf(v,1)}</div><p class="m">${n}</p></div>`).join(''):'';
  chart($('lch'),{pts:P,join:1,label:nameOf(lift)+' over time',fx:x=>dx(x,1)});
- const A=all();$('hist').innerHTML=A.slice(0,shown).map(s=>`<details><summary><span>${esc(fd(s.date,1))}</span><span class="m">${esc(s.day)}</span></summary><div class="sets">${s.ex.map(e=>`<span>${esc(nameOf(e.k))}</span><b>${esc(fs(e.sets))}</b>`).join('')}</div>${s.note?`<p class="m" style="padding-bottom:10px">${esc(s.note)}</p>`:''}${sess.some(x=>x.id===s.id)?`<div class="row" style="padding-bottom:12px"><button data-e="${esc(s.id)}">Edit</button><button data-x="${esc(s.id)}">Delete</button></div>`:''}</details>`).join('');$('more').hidden=A.length<=shown;
+ chips('lview',[['gym','Gym sessions'],['other','Other training']],lview);$('lnote').hidden=lview!=='gym';$('ltot').innerHTML='';
+ if(lview==='other'){const now=iso(),wkof=(a,b)=>other.filter(w=>{const g=gap(w.started.slice(0,10),now);return g>=a&&g<b}),s7=wkof(0,7),sum=(a,k)=>a.reduce((t,w)=>t+(+w[k]||0),0),s28=wkof(0,28);
+  $('ltot').innerHTML=other.length?[[nf(sum(s7,'minutes'))+' min','Last 7 days'],[nf(sum(s7,'km'),1)+' km','Last 7 days'],[nf(sum(s28,'minutes')/4)+' min','Weekly average, 4 weeks']].map(([a,b])=>`<div><div class="n">${a}</div><p class="m">${b}</p></div>`).join(''):'';
+  $('hist').innerHTML=other.length?other.slice(0,shown).map(w=>`<div style="padding:10px 0;border-bottom:1px solid var(--line)"><div class="row sp"><strong style="font-weight:600">${esc(kind(w.type))}</strong><span class="m">${esc(fd(w.started.slice(0,10),1))}, ${esc(w.started.slice(11,16))}</span></div><p class="m">${esc(stats(w))}</p></div>`).join(''):'<p class="m" style="padding:14px 0">No workouts loaded yet.</p>';$('more').hidden=other.length<=shown;return}
+ const A=all();$('hist').innerHTML=A.slice(0,shown).map(s=>`<details><summary><span>${esc(fd(s.date,1))}</span><span class="m">${esc(s.day)}</span></summary><div class="sets">${s.ex.map(e=>`<span>${esc(nameOf(e.k))}</span><b>${esc(fs(e.sets))}</b>`).join('')}</div>${gym[s.date]?`<p class="m" style="padding-bottom:6px">Watch: ${esc(stats(gym[s.date]))}</p>`:''}${s.note?`<p class="m" style="padding-bottom:10px">${esc(s.note)}</p>`:''}${sess.some(x=>x.id===s.id)?`<div class="row" style="padding-bottom:12px"><button data-e="${esc(s.id)}">Edit</button><button data-x="${esc(s.id)}">Delete</button></div>`:''}</details>`).join('');$('more').hidden=A.length<=shown;
 }
-$('lift').onchange=()=>{lift=$('lift').value;lmode='e1';lifts()};$('lmode').onclick=e=>{if(e.target.dataset.k){lmode=e.target.dataset.k;lifts()}};$('more').onclick=()=>{shown+=20;lifts()};
+$('lift').onchange=()=>{lift=$('lift').value;lmode='e1';lifts()};$('lmode').onclick=e=>{if(e.target.dataset.k){lmode=e.target.dataset.k;lifts()}};$('more').onclick=()=>{shown+=20;lifts()};$('lview').onclick=e=>{if(e.target.dataset.k){lview=e.target.dataset.k;shown=12;lifts()}};
 $('hist').onclick=async ev=>{const{e,x}=ev.target.dataset;if(e){const s=sess.find(s=>s.id===e);if(has()){say('Finish or clear the session in Train first');return}const cur=s.prog===prog.name?prog.days[s.day]||[]:[],D=defs();draft={id:s.id,date:s.date,day:s.day,prog:s.prog,wk:s.wk||0,saved:s.saved||0,note:s.note,kg:{},ex:Object.fromEntries(s.ex.map(z=>[z.k,z.sets.map(a=>[...a])])),ts:0,
    def:[...s.ex.map(z=>{const c=D[z.k],o={};for(const f of['t','tr','g'])if(z[f])o[f]=z[f];return{k:z.k,name:z.n||nameOf(z.k),sets:z.t?.[0]||z.sets.length,reps:z.tr||z.t?.[1]||z.sets[0][1],kg:z.sets[0][0],step:c?c.step||(c.plan?1:0):z.sets.some(a=>a[0])?2.5:0,unit:c?.unit||'kg',each:c?.each,rest:0,keep:o}}),
     ...cur.filter(e=>!s.ex.some(z=>z.k===e.k)).map(e=>{const T=tgt(e,s.wk||1);return{k:e.k,name:e.name,sets:T.n,reps:T.R,kg:T.base,step:e.step,unit:e.unit,each:e.each,rest:0}})]};sel=null;go('train')}
  if(x){const b=ev.target;if(b.textContent==='Delete'){b.textContent='Tap to delete';return}try{await put(()=>db.doc('sessions/'+x).delete());sess=sess.filter(s=>s.id!==x);lifts();head();say('Session deleted. Next weights were left as they are.')}catch{say('Could not delete, try again')}}};
 
 /* ---- health ---- */
-const build=()=>{H={};for(const d of Object.values(hdocs))for(const k in d.d)H[d.y+'-'+k]=d.d[k];for(const d in feed)H[d]={...H[d],...feed[d]}};
+const build=()=>{H={};for(const d of Object.values(hdocs))for(const k in d.d)H[d.y+'-'+k]=d.d[k];for(const d in feed)H[d]={...H[d],...feed[d]};sort();
+ const o={};for(const w of other)o[w.started.slice(0,10)]=(o[w.started.slice(0,10)]||0)+w.minutes;for(const d in o)H[d]={...H[d],out:o[d]}};
+/* Watch workouts: the longest lifting-type one on a logged day is that gym session, and anything started within 45 minutes of it was still at the gym. The rest is other training. */
+const mins=w=>+w.started.slice(11,13)*60+ +w.started.slice(14,16);
+function sort(){gym={};other=[];const days=new Set(all().map(s=>s.date)),by={};for(const w of wk)(by[w.started.slice(0,10)]=by[w.started.slice(0,10)]||[]).push(w);
+ for(const d in by){let g=null;if(days.has(d)){g=by[d].filter(w=>w.minutes>=20&&/strength|functional|other|hiit|interval|core/i.test(w.type)).sort((a,b)=>b.minutes-a.minutes)[0];if(g)gym[d]=g}
+  for(const w of by[d])if(w!==g&&!(g&&mins(w)>=mins(g)&&mins(w)<=mins(g)+g.minutes+45))other.push(w)}other.sort((a,b)=>a.started<b.started?1:-1)}
+const kind=t=>({Strength:'Strength training',Functional:'Functional strength',HIIT:'Interval training',Core:'Core training'})[t]||t.replace(/([a-z])([A-Z])/g,'$1 $2').replace(/^(.)(.*)$/,(_,a,b)=>a.toUpperCase()+b.toLowerCase());
+const stats=w=>[w.minutes+' min',w.km&&nf(w.km,2)+' km',w.kj&&nf(w.kj)+' kJ',w.hr&&'average '+w.hr+' bpm',w.hrmax&&'peak '+w.hrmax,w.effort&&'effort '+w.effort].filter(Boolean).join(', ');
 function health(){
  const has1=Object.keys(M).filter(k=>Object.values(H).some(d=>d[k]!=null));if(!has1.length)return;const hf=has1.some(k=>M[k].food);if(!hf)hgrp='body';$('hg').hidden=!hf;chips('hg',[['body','Body'],['food','Food']],hgrp);const ks=has1.filter(k=>!!M[k].food===(hgrp==='food'));if(!ks.length)return;if(!ks.includes(hmet))hmet=ks[0];chips('hm',ks.map(k=>[k,M[k].n]),hmet);chips('hr',[[30,'30 days'],[90,'3 months'],[365,'1 year'],[9999,'All']],hrange);
  const m=M[hmet],A=Object.keys(H).sort().filter(d=>H[d][hmet]!=null).map(d=>({d,x:xd(d),y:H[d][hmet]})),end=xd(iso()),P=A.filter(p=>p.x>end-hrange),win=hrange>400?30:7;
@@ -182,7 +196,7 @@ function health(){
 $('hg').onclick=e=>{if(e.target.dataset.k){hgrp=e.target.dataset.k;hrange=hgrp==='food'?9999:90;health()}};$('hm').onclick=e=>{if(e.target.dataset.k){hmet=e.target.dataset.k;health()}};$('hr').onclick=e=>{if(e.target.dataset.k){hrange=+e.target.dataset.k;health()}};
 $('mf').innerHTML=Object.entries(ME).map(([k,n])=>`<label class="m">${n}, cm<input id="m_${k}" type="number" inputmode="decimal" step="0.5" min="0"></label>`).join('');
 $('msave').onclick=async()=>{const o={date:iso()};for(const k in ME){const v=parseFloat($('m_'+k).value);if(v>0)o[k]=v}if(Object.keys(o).length<2){say('Enter at least one measurement');return}if(!db){say('Not connected yet, try again shortly');return}try{await put(()=>db.collection('measures').add(o));for(const k in ME)$('m_'+k).value='';say('Measurements saved')}catch{say('Could not save, try again')}};
-$('words').textContent=Object.keys(M).filter(k=>k!=='rhr'&&k!=='sleep').join(', ');
+$('words').textContent=Object.keys(M).filter(k=>k!=='sleep'&&k!=='out').join(', ');
 const AL={restingheartrate:'rhr',heartratevariability:'hrv',heartratevariabilitysdnn:'hrv',bodyweight:'weight',bodymass:'weight',bodyfat:'fat',bodyfatpercentage:'fat',vo2max:'vo2',respiratoryrate:'resp',stepcount:'steps',activeenergy:'move',energy:'kj',dietaryenergy:'kj',carbohydrates:'carbs',fateaten:'fats',totalfat:'fats',sleephours:'sleep'};
 function parse(t){const g={};let bad=0;for(const raw of t.split(/\r?\n/)){const l=raw.trim();if(!l)continue;let m=l.match(/^(\d{4})-(\d\d?)-(\d\d?)\S*[\s,;]+/),d;if(m)d=[m[1],m[2],m[3]];else if(m=l.match(/^(\d\d?)\/(\d\d?)\/(\d{4})[\s,;]+/))d=[m[3],m[2],m[1]];if(!d){bad++;continue}
   const z=l.slice(m[0].length).match(/^([a-z0-9 ]*?[a-z]\w*)\s*[,;:\s]\s*(-?[\d.,:]+)\s*([a-z%]*)/i);if(!z){bad++;continue}let k=z[1].toLowerCase().replace(/ /g,'');k=AL[k]||k;const day=d[0]+'-'+d[1].padStart(2,'0')+'-'+d[2].padStart(2,'0');
@@ -196,11 +210,13 @@ $('imp').onclick=async()=>{if(!db){say('Not connected yet, try again shortly');r
 function score(s,g){const v=s.ex.filter(e=>(g==='Everything'||groupOf(e.k,e)===g)&&e.t&&e.sets.length).map(e=>{const R=e.tr||Array(e.t[0]).fill(e.t[1]);return R.reduce((a,q,i)=>a+Math.min(e.sets[i]?.[1]||0,q),0)/R.reduce((a,q)=>a+q,0)});return v.length?mean(v)*100:null}
 /* How strong a correlation has to be, given how many things were checked (5% chance across the whole set) */
 const bar=n=>{const q=Math.sqrt(-2*Math.log(.025/Math.max(1,n)));return q-(2.515517+.802853*q+.010328*q*q)/(1+1.432788*q+.189269*q*q+.001308*q*q*q)};
+const worn=d=>H[d]&&['sleep','move','rhr','hrv','exmin','stand','out'].some(k=>H[d][k]!=null);
 const corr=P=>{const a=mean(P.map(p=>p.x)),b=mean(P.map(p=>p.y));let n=0,c=0,d=0;for(const p of P){n+=(p.x-a)*(p.y-b);c+=(p.x-a)**2;d+=(p.y-b)**2}return c&&d?n/Math.sqrt(c*d):0};
 function compare(){
  chips('cg',Object.keys(GR).map(k=>[k,k]),grp);const S=all().filter(s=>s.day!=='Test').reverse(),ds=[...new Set(all().map(s=>s.date))].sort(),F=[];
  const addF=(k,n,say,u,d,get)=>{const P=[];for(const s of S){const y=score(s,grp),x=get(s);if(y!=null&&x!=null)P.push({x,y,t:`${fd(s.date)}: ${get.yes?(x?'Yes':'No'):nf(x,d)+(u?' '+u:'')}, ${nf(y)}% of reps`})}if(P.length<6)return;const o=P.map(p=>p.x).sort((a,b)=>a-b),mid=o[Math.floor(o.length/2)],med=get.yes?1:mid>o[0]?mid:o.find(x=>x>o[0]),hi=P.filter(p=>p.x>=med),lo=P.filter(p=>p.x<med),few=get.yes?8:3;if(hi.length<few||lo.length<few)return;const r=corr(P);F.push({k,n,say,u,d,P,med,hi,lo,r,yes:get.yes})};
- for(const k in M)if(M[k].lag!=null)addF(k,M[k].n,M[k].say,M[k].u,M[k].d||0,s=>H[add(s.date,-M[k].lag)]?.[k]);
+ for(const k in M)if(M[k].lag!=null)addF(k,M[k].n,M[k].say,M[k].u,M[k].d||0,s=>{const d=add(s.date,-M[k].lag);return H[d]?.[k]??(k==='out'&&worn(d)?0:undefined)});
+ addF('out7','Other training','past 7 days','min',0,s=>{let n=0,t=0;for(let i=1;i<8;i++){const d=add(s.date,-i);if(worn(d)){n++;t+=H[d].out||0}}return n>=5?t:null});
  addF('gap','Days since last session','','days',0,s=>{const i=ds.indexOf(s.date);return i>0?Math.min(14,gap(ds[i-1],s.date)):null});
  const mark=a=>{for(const f of a)f.sig=f.P.length>=12&&Math.abs(f.r)*Math.sqrt(f.P.length)>bar(a.length)};mark(F);
  /* background signals: judged as their own set, and only shown when one clears the bar */
@@ -224,7 +240,10 @@ let busy=false;async function sync(){if(busy)return;busy=true;$('sync').disabled
   feed=f;LS.set('feed',f);build();const d=new Date(up.replace(' ','T').replace(/([+-]\d\d)$/,'$1:00'));note(up&&!isNaN(d)?'Synced. Last upload '+d.toLocaleString('en-AU',{weekday:'short',day:'numeric',month:'short',hour:'numeric',minute:'2-digit'}):'Synced. Nothing uploaded yet');if(tab!=='train')draw()}
  catch(x){note(x?.code==='none'?'Automatic sync is not available in this view':/approval|consent|denied|cancel/.test(x?.code||'')?'Allow Supabase to sync, then tap Sync':'Could not sync. Tap Sync to try again')}
  busy=false;$('sync').disabled=false}
-$('sync').onclick=()=>{sync();pullSignals()};
+$('sync').onclick=()=>{sync();pullSignals();pullWork()};
+async function pullWork(){if(!window.liftWorkouts)return;try{let from=wk.length?add(iso(),-45):'',a=await window.liftWorkouts(from);
+  if(!from&&await window.liftHistory(a))a=await window.liftWorkouts('');
+  const m=new Map(wk.map(w=>[w.started,w]));for(const w of a)m.set(w.started,w);wk=[...m.values()];LS.set('wk',wk);build();if(tab!=='train')draw()}catch(e){console.warn('workouts',e)}}
 let sigFor='';async function pullSignals(){if(!window.liftSignals)return;const d=[...new Set(all().filter(s=>s.day!=='Test').map(s=>s.date))].sort();if(!d.length||sigFor===d.join())return;try{const a=await window.liftSignals(d);if(!Array.isArray(a))return;sigFor=d.join();signals=a;LS.set('sig',a);if(tab==='compare')compare()}catch{}}
 
 /* ---- shell ---- */
@@ -240,10 +259,10 @@ async function boot(){
  const fail=()=>say('Some saved data did not load. Reopen the page to try again.',1);
  const sub=(c,f)=>db.collection(c).limit(1000).onSnapshot(s=>{started[c]=1;f(s);if(c==='history'){clearTimeout(slow);if(say.t===undefined||/connecting/.test($('msg').textContent))say('')}draw()},fail);
  db.doc('config/program').onSnapshot(s=>{if(s.exists){prog=JSON.parse(JSON.stringify(s.data()));LS.set('prog',prog);draw()}},fail);
- sub('history',s=>hist=s.docs.flatMap(d=>d.data().rows));sub('sessions',s=>{sess=rows(s);if(draft&&!has()&&!draft.id&&!draft.ts&&prog)draft=null});
+ sub('history',s=>{hist=s.docs.flatMap(d=>d.data().rows);build()});sub('sessions',s=>{sess=rows(s);build();if(draft&&!has()&&!draft.id&&!draft.ts&&prog)draft=null});
  sub('measures',s=>meas=rows(s));sub('health',s=>{hdocs={};for(const d of s.docs)hdocs[d.id]=d.data();build()});
  try{const s=await db.doc('draft/current').get();if(s.exists){const c=JSON.parse(JSON.stringify(s.data()));if(c.ts>(draft?.ts||0)){draft=c;draw()}}}catch{}
 }
 if(draft&&!has())draft=null;
-go('train');boot();sync();
+go('train');boot();sync();pullWork();
 }

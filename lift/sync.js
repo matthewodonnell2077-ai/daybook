@@ -61,6 +61,15 @@
   /* background signals for the Compare page, worked out in the database: neutral names and numbers only */
   window.liftSignals = async days => { await ready; const { data, error } = await sb.rpc('lift_signals', { p_days: days }); if (error) throw error; return data; };
 
+  /* Apple Fitness workouts. from = '' loads everything. */
+  window.liftWorkouts = async from => { await ready; const rows = []; for (let a = 0; ; a += 1000) { let q = sb.from('workouts').select('started,type,minutes,kj,km,hr,hrmax,effort,src'); if (from) q = q.gte('started', from); const { data, error } = await q.order('started').range(a, a + 999); if (error) throw error; rows.push(...data); if (data.length < 1000) return rows; } };
+  /* loads the workouts from the Apple Health export, once per account */
+  window.liftHistory = async rows => {
+    const old = rows.filter(r => r.src === 'import'), need = [!old.some(r => r.started < '2024') && 'history-a', !old.some(r => r.started >= '2024') && 'history-b'].filter(Boolean);
+    for (const f of need) { const { error } = await sb.functions.invoke(f, { method: 'POST' }); if (error) throw error; }
+    if (need.length) sync(); return need.length > 0;
+  };
+
   /* ---- sign in ---- */
   function gate(msg) {
     const g = $('gate'); g.hidden = false;

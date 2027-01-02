@@ -902,7 +902,7 @@ async function sharePos(p) {
   return shareCard({ pic: picUrl(p), kicker, title: p.name, body: p.about, file: p.name });
 }
 /* a picture card to send from the share sheet: optional picture (or an emoji), a coloured line, a big title and a few lines of text */
-async function shareCard({ pic, emoji, kicker, title, body, file }) {
+async function drawCard({ pic, emoji, kicker, title, body }) {
   const W = 1080, H = 1350, c = document.createElement('canvas'), x = c.getContext('2d'), F = '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
   c.width = W; c.height = H; x.fillStyle = '#000'; x.fillRect(0, 0, W, H);
   const wrap = (t, size, weight, color, y, max, lh) => { x.font = `${weight} ${size}px ${F}`; x.fillStyle = color; let line = '', n = 0; for (const w of (t || '').split(/\s+/)) { const tryL = line ? line + ' ' + w : w; if (x.measureText(tryL).width > W - 180 && line) { x.fillText(line, 90, y); y += lh; line = w; if (++n >= max - 1) break; } else line = tryL; } if (line) { x.fillText(line, 90, y); y += lh; } return y; };
@@ -914,6 +914,10 @@ async function shareCard({ pic, emoji, kicker, title, body, file }) {
   y = wrap(kicker, 46, 600, '#ff4f7b', y, 1, 70) + 30;
   y = wrap(title, 104, 700, '#ffffff', y, 3, 118) + 20;
   wrap(body, 46, 400, 'rgba(235,235,245,.72)', y, 6, 64);
+  return c;
+}
+async function shareCard(o) {
+  const c = await drawCard(o), file = o.file;
   let blob = await new Promise(ok => { try { c.toBlob(ok, 'image/png'); } catch { ok(null); } });
   if (!blob) return toast('Could not make the card.');
   const f = new File([blob], `${(file || '').replace(/[^\w ]+/g, '').trim() || 'card'}.png`, { type: 'image/png' });
@@ -1068,9 +1072,10 @@ function recordAlerts() {
 }
 function recordAlert(a) {
   const seen = () => { S.set.recSeen = [...S.set.recSeen, a.key].slice(-300); saveSettings(); };
-  return h('button.card.due.recal', { onclick: () => { seen(); sheet('🏆 New record', [h('p', { style: 'font-size:22px;font-weight:700;margin:0 4px 6px' }, a.title), h('p.dim', { style: 'margin:0 4px 18px' }, a.body),
-      h('button.btn', { onclick: () => { closeSheet(); a.open(); } }, 'See the details')],
-    () => shareCard({ emoji: '🏆', kicker: 'New record', title: a.title, body: a.body, file: 'Record' }), () => { closeSheet(); render(); }, `Send to ${label('them')}`); } },
+  const card = { emoji: '🏆', kicker: 'New record', title: a.title, body: a.body, file: 'Record' };
+  return h('button.card.due.recal', { onclick: () => { seen(); const img = h('img.cardpv', { alt: `${a.title}. ${a.body}` }); drawCard(card).then(c => { img.src = c.toDataURL('image/png'); });
+    sheet('🏆 New record', [img, h('button.btn', { style: 'margin-top:14px', onclick: () => { closeSheet(); a.open(); } }, 'See the details')],
+    () => shareCard(card), () => { closeSheet(); render(); }, `Send to ${label('them')}`); } },
     h('b', null, `🏆 New record`), h('div', null, a.title), h('div.dim.small', null, 'Tap to open and share'));
 }
 const recordTitle = x => `${x.r.f(x.v)} in ${SCOPES[x.r.scope][1]}`.replace(/^(\d+h \d+m|\d+m) in one session$/, '$1, our longest session');

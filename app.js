@@ -34,6 +34,8 @@ function checkBuild() {
 checkBuild(); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkBuild(); });
 let toastT;
 function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 3200); }
+/* "1 orgasm", "3 orgasms", "1 activity": a count with its plural label made singular when needed */
+const nOf = (v, pl) => `${v.toLocaleString()} ${v === 1 ? pl.replace(/ies$/, 'y').replace(/([^s])s$/, '$1') : pl}`;
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 /* ---------- time: every entry keeps the zone it happened in ---------- */
@@ -52,7 +54,7 @@ function fromWall(local, tz) {
 const show = (iso, tz, o) => new Intl.DateTimeFormat('en-AU', { timeZone: tz, ...o }).format(new Date(iso));
 const yearOf = e => +parts(new Date(e.started_at), e.tz).year;
 function dur(ms) { const m = Math.max(0, Math.floor(ms / 6e4)); return { d: Math.floor(m / 1440), h: Math.floor(m % 1440 / 60), m: m % 60 }; }
-const durText = ms => { const x = dur(ms); return x.d ? `${x.d}d ${x.h}h` : x.h ? `${x.h}h ${x.m}m` : `${x.m}m`; };
+const durText = ms => { const x = dur(ms); return x.d ? `${x.d}d${x.h ? ` ${x.h}h` : ''}` : x.h ? `${x.h}h${x.m ? ` ${x.m}m` : ''}` : `${x.m}m`; };
 
 /* a break does not end a streak if it ends on the same calendar day or within 6.5 hours, whichever is later */
 const dateIn = (x, tz) => wall(new Date(x).toISOString(), tz).slice(0, 10);
@@ -355,8 +357,8 @@ function lockRecords() {
   const hrs = v => `${Math.round(v).toLocaleString()}h`;
   const defs = [
     { k: 'long', m: 'Longest lock', sc: 'lock', n: `Longest time ${L}`, items: lockItems(g => g.on / 36e5), f: v => durText(v * 36e5), card: v => `${durText(v * 36e5)} ${L}` },
-    { k: 'her', m: `${them}'s ${c}`, sc: 'One lock', n: `Most ${c} for ${them} in one lock`, items: lockItems(g => sum(inLock(g).map(e => e.count_b || 0))), f: v => `${v} ${c}`, card: v => `${v} ${c} for ${them} while ${label('me')} stayed ${L}` },
-    { k: 'add', m: 'Time added', sc: 'One lock', n: 'Most time added to one lock', items: lockItems(g => sum(g.ts.flatMap(t => (t.added || []).map(a => a.hours)))), f: v => daysText(v), card: v => `${daysText(v)} added to one lock` },
+    { k: 'her', m: `${them}'s ${c}`, sc: 'One lock', n: `Most ${c} for ${them} in one lock`, items: lockItems(g => sum(inLock(g).map(e => e.count_b || 0))), f: v => nOf(v, c), card: v => `${nOf(v, c)} for ${them} while ${label('me')} stayed ${L}` },
+    { k: 'add', m: 'Time added', sc: 'One lock', n: 'Most time added to one lock', items: lockItems(g => sum(g.ts.flatMap(t => (t.added || []).map(a => a.hours)))), f: v => durText(v * 36e5), card: v => `${daysText(v)} added to one lock` },
     { k: 'wk', m: `Hours ${L}`, sc: 'In a week', n: `Most hours ${L} in a week`, items: weeks, f: hrs, card: v => `${hrs(v)} ${L} in a week` },
     { k: 'mo', m: `Hours ${L}`, sc: 'In a month', n: `Most hours ${L} in a month`, items: months, f: hrs, card: v => `${hrs(v)} ${L} in a month` },
     { k: 'yr', m: `Hours ${L}`, sc: 'In a year', n: `Most hours ${L} in a year`, items: years, f: hrs, card: v => `${hrs(v)} ${L} in a year` }];
@@ -364,9 +366,14 @@ function lockRecords() {
     return { ...r, top, prev: before.length ? Math.max(...before.map(x => x.v)) : null }; }).filter(r => r.top.length);
   lrCache = { key, out }; return out;
 }
+/* the award card for a lock record's first place */
+function lockCard(r, fresh) {
+  const x = r.top[0], val = r.f(x.v), m = val.match(/^([\d,]+) (.+)$/);
+  return { kicker: fresh ? 'New record' : 'Record holder', title: ['wk', 'mo', 'yr'].includes(r.k) ? '' : x.when, file: 'Record', items: [{ place: 0, num: m ? m[1] : val, unit: m ? m[2] : '', metric: r.m, scope: r.k === 'yr' ? `In ${x.when}` : r.sc === 'lock' ? '' : r.sc, v: x.v, cmp: r.prev, cmpText: r.prev ? `Old best ${r.f(r.prev)}` : null }] };
+}
 function lockRecordView(r) {
   sheet(r.n, [h('div.list', null, r.top.map((x, i) => h('div.recrow', null, h('div', null, h('b', null, `${MEDAL[i]} ${r.f(x.v)}`)), h('div.dim.small', null, `${x.when}${!i && r.prev ? `. The old best was ${r.f(r.prev)}.` : ''}`),
-    null)))], closeSheet, closeSheet, 'Done');
+    null))), h('button.btn.addt', { onclick: () => { closeSheet(); cardSheet(r.n, lockCard(r)); } }, 'Record card')], closeSheet, closeSheet, 'Done');
 }
 function lockRecordsBox() {
   const rs = lockRecords(); if (!rs.length) return null;
@@ -916,6 +923,13 @@ const CARD_TONES = [
   { disc: ['#fff4c2', '#ffcf4d', '#d99a1f', '#9c6510'], ink: '#7a4d08', ribbon: ['#ff4f7b', '#c93a60'], tint: '#ffc23d' },
   { disc: ['#ffffff', '#e3e6ee', '#aab0bd', '#6f7684'], ink: '#4f5563', ribbon: ['#7fb2ff', '#5284cc'], tint: '#d4d8e2' },
   { disc: ['#ffe0c4', '#e6a06a', '#b96a35', '#7c4019'], ink: '#62300f', ribbon: ['#46d3bd', '#2b9a89'], tint: '#e59a68' }];
+/* a very fine grain over the card, the way printed cards have, so the glows don't band */
+let GRAIN = null;
+function grain(x, W, H) {
+  if (!GRAIN) { const c = document.createElement('canvas'); c.width = c.height = 200; const g = c.getContext('2d'), im = g.createImageData(200, 200);
+    for (let i = 0; i < im.data.length; i += 4) { const v = Math.random() * 255; im.data[i] = im.data[i + 1] = im.data[i + 2] = v; im.data[i + 3] = 10; } g.putImageData(im, 0, 0); GRAIN = c; }
+  x.save(); x.fillStyle = x.createPattern(GRAIN, 'repeat'); x.fillRect(0, 0, W, H); x.restore();
+}
 function drawMedal(x, cx, cy, r, place, NUM) {
   const t = CARD_TONES[place], poly = (pts, col) => { x.fillStyle = col; x.beginPath(); pts.forEach(([a, b], i) => i ? x.lineTo(cx + a * r, cy + b * r) : x.moveTo(cx + a * r, cy + b * r)); x.closePath(); x.fill(); };
   poly([[-0.66, -1.78], [-0.16, -1.78], [0.16, -0.62], [-0.34, -0.62]], t.ribbon[0]);
@@ -942,21 +956,20 @@ function drawRecords(c, x, F, { kicker, title, items }) {
   const best = items.reduce((m, i) => Math.min(m, i.place), 2), tone = CARD_TONES[best].tint, golds = items.filter(i => !i.place).length;
   const start = hh => { c.height = Math.round(hh); x.textBaseline = 'alphabetic'; x.fillStyle = '#000'; x.fillRect(0, 0, W, hh);
     const g = x.createRadialGradient(W * .78, -60, 0, W * .78, -60, 1000); g.addColorStop(0, tone + '40'); g.addColorStop(1, tone + '00'); x.fillStyle = g; x.fillRect(0, 0, W, hh);
-    const g2 = x.createRadialGradient(0, hh, 0, 0, hh, 900); g2.addColorStop(0, '#ff4f7b1a'); g2.addColorStop(1, '#ff4f7b00'); x.fillStyle = g2; x.fillRect(0, 0, W, hh); };
+    const g2 = x.createRadialGradient(0, hh, 0, 0, hh, 900); g2.addColorStop(0, '#ff4f7b1a'); g2.addColorStop(1, '#ff4f7b00'); x.fillStyle = g2; x.fillRect(0, 0, W, hh); grain(x, W, hh); };
   const foot = hh => { x.lineWidth = 5; x.strokeStyle = '#ff4f7b'; x.beginPath(); x.arc(P + 14, hh - 70, 13, -Math.PI / 2, Math.PI * 1.4); x.stroke(); text('Daybook', P + 42, hh - 59, 600, 30, FAINT); };
   const head = () => { text(kicker, P, 150, 600, 40, '#ff4f7b'); text(title, P, 236, 800, 80, '#fff', { max: W - 2 * P }); };
   const val = i => i.unit ? `${i.num} ${i.unit}` : i.num;
 
   if (n === 1) { /* the award */
-    const i = items[0], H = 1350 - (i.unit ? 0 : 62) - (i.cmpText ? 0 : 96); start(H);
+    const i = items[0], H = i.cmpText ? 1290 : 1200; start(H);
     const g = x.createRadialGradient(W / 2, 360, 0, W / 2, 360, 420); g.addColorStop(0, CARD_TONES[i.place].tint + '55'); g.addColorStop(1, CARD_TONES[i.place].tint + '00'); x.fillStyle = g; x.fillRect(0, 0, W, 800);
     drawMedal(x, W / 2, 400, 150, i.place, NUM);
     text(kicker, W / 2, 650, 600, 40, '#ff4f7b', { align: 'center' });
     text(i.num, W / 2, 900, 800, 270, '#fff', { align: 'center', max: W - 2 * P, fam: NUM });
-    if (i.unit) text(i.unit, W / 2, 980, 700, 58, CARD_TONES[i.place].tint, { align: 'center', max: W - 2 * P });
-    text(i.scope ? `${i.metric} · ${i.scope}` : i.metric, W / 2, i.unit ? 1052 : 990, 600, 40, '#fff', { align: 'center', max: W - 2 * P });
-    text(title, W / 2, i.unit ? 1104 : 1042, 400, 32, DIM, { align: 'center' });
-    if (i.cmpText) { font(500, 32); const tw = x.measureText(i.cmpText).width + 64, y = i.unit ? 1150 : 1090; rr(W / 2 - tw / 2, y, tw, 62, 31); x.lineWidth = 2; x.strokeStyle = 'rgba(255,255,255,.16)'; x.stroke(); text(i.cmpText, W / 2, y + 42, 500, 32, DIM, { align: 'center' }); }
+    text(i.metric, W / 2, 985, 700, 56, CARD_TONES[i.place].tint, { align: 'center', max: W - 2 * P });
+    text([i.scope, title].filter(Boolean).join(' · '), W / 2, 1048, 500, 34, DIM, { align: 'center', max: W - 2 * P });
+    if (i.cmpText) { font(500, 32); const tw = x.measureText(i.cmpText).width + 64, y = 1096; rr(W / 2 - tw / 2, y, tw, 62, 31); x.lineWidth = 2; x.strokeStyle = 'rgba(255,255,255,.16)'; x.stroke(); text(i.cmpText, W / 2, y + 42, 500, 32, DIM, { align: 'center' }); }
     foot(H); return c;
   }
   if (n <= 3) { /* stacked panels */
@@ -964,19 +977,18 @@ function drawRecords(c, x, F, { kicker, title, items }) {
     items.forEach((i, k) => { const Y = top + k * (ph + gap), X = P - 36, w = W - 2 * P + 72, t = CARD_TONES[i.place], x0 = P + 150;
       panel(X, Y, w, ph, 40, t.tint); drawMedal(x, P + 52, Y + ph / 2 + 30, 56, i.place, NUM);
       const a = text(i.num, x0, Y + 112, 800, 100, '#fff', { max: w - 230, fam: NUM });
-      if (i.unit) text(i.unit, x0 + a.wd + 16, Y + 112, 700, 42, t.tint, { max: X + w - 40 - (x0 + a.wd + 16) });
-      text(clip(`${i.metric} · ${i.scope}`, 600, 36, X + w - 40 - x0), x0, Y + 164, 600, 36, '#fff');
+      text(clip(i.metric, 700, 40, X + w - 40 - (x0 + a.wd + 22)), x0 + a.wd + 22, Y + 112, 700, 40, t.tint);
+      text(clip(i.scope, 600, 36, X + w - 40 - x0), x0, Y + 164, 600, 36, '#fff');
       if (i.cmpText) text(clip(i.cmpText, 400, 30, X + w - 40 - x0), x0, Y + 206, 400, 30, DIM); });
     foot(H); return c;
   }
   if (n <= 6) { /* tiles; an odd count gives the top record a wide tile with a before/after bar */
-    const gap = 22, X0 = P - 36, tw = (W - 2 * X0 - gap) / 2, th = 326, top = 300, wide = n % 2, rows = wide + (n - wide) / 2, H = top + rows * th + (rows - 1) * gap + 150; start(H); head();
+    const gap = 22, X0 = P - 36, tw = (W - 2 * X0 - gap) / 2, th = 358, top = 300, wide = n % 2, rows = wide + (n - wide) / 2, H = top + rows * th + (rows - 1) * gap + 150; start(H); head();
     items.forEach((i, k) => { const full = wide && k === 0, j = wide ? k - 1 : k, X = full ? X0 : X0 + (j % 2) * (tw + gap), Y = top + (full ? 0 : Math.floor(j / 2) + wide) * (th + gap), w = full ? W - 2 * X0 : tw, t = CARD_TONES[i.place], half = full ? w / 2 - 40 : w - 64;
       panel(X, Y, w, th, 38, t.tint); drawMedal(x, X + 66, Y + 96, 34, i.place, NUM);
-      const a = text(i.num, X + 32, Y + 222, 800, 92, '#fff', { max: half - (i.unit ? 90 : 0), fam: NUM });
-      if (i.unit) text(i.unit, X + 44 + a.wd, Y + 222, 700, 34, t.tint, { max: half - a.wd - 12 });
-      text(clip(i.metric, 600, 30, half), X + 32, Y + 266, 600, 30, '#fff'); text(clip(i.place ? `${i.scope} · ${i.cmpText}` : i.scope, 400, 26, half), X + 32, Y + 302, 400, 26, DIM);
-      if (full && i.cmp) bars(X + w / 2 + 8, Y + 110, w / 2 - 48, i.v, i.cmp, 'This session', i.cmpText, t.tint); });
+      text(i.num, X + 32, Y + 222, 800, 92, '#fff', { max: half, fam: NUM });
+      text(clip(i.metric, 700, 30, half), X + 32, Y + 266, 700, 30, t.tint); text(clip(i.scope, 500, 27, half), X + 32, Y + 302, 500, 27, '#fff'); if (i.cmpText && !full) text(clip(i.cmpText, 400, 25, half), X + 32, Y + 336, 400, 25, DIM);
+      if (full && i.cmp) bars(X + w / 2 + 8, Y + 126, w / 2 - 48, i.v, i.cmp, `${i.place ? 'This one' : 'New best'}: ${i.num}`, `${i.place ? 'Record' : 'Old best'}: ${i.cmpNum}`, t.tint); });
     foot(H); return c;
   }
   /* seven or more: a tally, then a leaderboard */
@@ -984,12 +996,29 @@ function drawRecords(c, x, F, { kicker, title, items }) {
   let tx = P; [0, 1, 2].forEach(p => { const k = items.filter(i => i.place === p).length; if (!k) return; drawMedal(x, tx + 30, 334, 30, p, NUM); const a = text(String(k), tx + 76, 352, 800, 58, CARD_TONES[p].tint, { fam: NUM }); tx += 76 + a.wd + 52; });
   items.forEach((i, k) => { const Y = top + k * rh, t = CARD_TONES[i.place]; if (k) { x.fillStyle = 'rgba(255,255,255,.07)'; x.fillRect(P, Y - 2, W - 2 * P, 2); }
     drawMedal(x, P + 26, Y + 62, 25, i.place, NUM);
-    const v = val(i), vp = fit(v, 800, 46, 320, NUM); font(800, vp, NUM); const vw = x.measureText(v).width, room = W - 2 * P - 76 - vw - 28;
+    const v = i.num, vp = fit(v, 800, 52, 320, NUM); font(800, vp, NUM); const vw = x.measureText(v).width, room = W - 2 * P - 76 - vw - 28;
     text(clip(i.metric, 600, 34, room), P + 76, Y + 50, 600, 34, '#fff'); text(clip(i.place ? `${i.scope} · ${i.cmpText}` : i.scope, 400, 26, room), P + 76, Y + 86, 400, 26, DIM);
-    text(v, W - P, Y + 68, 800, vp, t.tint, { align: 'right', fam: NUM }); });
+    text(v, W - P, Y + 70, 800, vp, t.tint, { align: 'right', fam: NUM }); });
   foot(H); return c;
 }
 /* the position and day cards, in the same family as the records card: glow, rounded numerals, Daybook mark, sized to content */
+/* position pictures are small two-colour files. Scaled up they go jagged, so redraw them at the card's size:
+   smooth the scale, then sharpen each edge back to plum and white with a narrow soft ramp. */
+function crisp(img, k) {
+  const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+  const g = c.getContext('2d'); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'; g.drawImage(img, 0, 0, c.width, c.height);
+  try { const W = c.width, H = c.height, im = g.getImageData(0, 0, W, H), d = im.data, A = [95, 0, 66], L = new Float32Array(W * H), T = new Float32Array(W * H), r = Math.max(1, Math.round(k * .9));
+    for (let i = 0; i < L.length; i++) L[i] = (d[i * 4] + d[i * 4 + 1] + d[i * 4 + 2]) / 3;
+    /* two passes of a separable box blur turn the pixel steps into curves */
+    const pass = (src, dst, horiz) => { const n = horiz ? W : H, m = horiz ? H : W, st = horiz ? 1 : W, ln = horiz ? W : 1;
+      for (let j = 0; j < m; j++) { const o = j * ln; let acc = 0; for (let q = -r; q <= r; q++) acc += src[o + Math.min(n - 1, Math.max(0, q)) * st];
+        for (let q = 0; q < n; q++) { dst[o + q * st] = acc / (2 * r + 1); acc += src[o + Math.min(n - 1, q + r + 1) * st] - src[o + Math.max(0, q - r) * st]; } } };
+    for (let p = 0; p < 2; p++) { pass(L, T, true); pass(T, L, false); }
+    for (let i = 0; i < L.length; i++) { let t = (L[i] - 150) / 36; t = t < 0 ? 0 : t > 1 ? 1 : t * t * (3 - 2 * t);
+      d[i * 4] = A[0] + (255 - A[0]) * t; d[i * 4 + 1] = A[1] + (255 - A[1]) * t; d[i * 4 + 2] = A[2] + (255 - A[2]) * t; d[i * 4 + 3] = 255; }
+    g.putImageData(im, 0, 0); } catch { }
+  return c;
+}
 /* where the white figures sit in a position picture, so the card can frame them tightly */
 function inkBox(img) {
   try { const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; const g = c.getContext('2d'); g.drawImage(img, 0, 0); const d = g.getImageData(0, 0, c.width, c.height).data;
@@ -1003,6 +1032,10 @@ async function drawFeature(c, x, F, { pic, emoji, kicker, title, body, date }) {
   const font = (w, px, fam) => { x.font = `${w} ${px}px ${fam || F}`; };
   const lines = (t, w, px, max, width) => { font(w, px); const out = []; let line = ''; for (const wd of String(t || '').split(/\s+/).filter(Boolean)) { const tryL = line ? line + ' ' + wd : wd; if (x.measureText(tryL).width > width && line) { out.push(line); line = wd; } else line = tryL; } if (line) out.push(line);
     if (out.length > max) { out.length = max; let l = out[max - 1]; while (l.length > 4 && x.measureText(l + '…').width > width) l = l.slice(0, -1); out[max - 1] = l.trimEnd() + '…'; } return out; };
+  /* titles break into lines of even length, so no word is left alone on the last line */
+  const even = (t, w, px, max, width) => { const base = lines(t, w, px, max, width); if (base.length < 2) return base; let lo = width * .4, hi = width;
+    for (let k = 0; k < 14; k++) { const mid = (lo + hi) / 2; lines(t, w, px, 99, mid).length > base.length ? lo = mid : hi = mid; } return lines(t, w, px, max, hi + 1); };
+  const head1 = (t, w, px, max, width) => { font(w, px); const m = x.measureText(t).width; if (m <= width) return [[t], px]; if (m * .8 <= width) return [[t], Math.floor(px * width / m)]; return [even(t, w, px, max, width), px]; };
   const put = (ls, X, Y, w, px, lh, col, align) => { font(w, px); x.fillStyle = col; x.textAlign = align || 'left'; ls.forEach((l, i) => x.fillText(l, X, Y + i * lh)); x.textAlign = 'left'; return Y + (ls.length - 1) * lh; };
   const glow = (X, Y, r, col, a, hh) => { const g = x.createRadialGradient(X, Y, 0, X, Y, r); g.addColorStop(0, col + a); g.addColorStop(1, col + '00'); x.fillStyle = g; x.fillRect(0, 0, W, hh); };
   const foot = hh => { x.lineWidth = 5; x.strokeStyle = ROSE; x.beginPath(); x.arc(P + 14, hh - 70, 13, -Math.PI / 2, Math.PI * 1.4); x.stroke(); font(600, 30); x.fillStyle = FAINT; x.fillText('Daybook', P + 42, hh - 59); };
@@ -1011,27 +1044,27 @@ async function drawFeature(c, x, F, { pic, emoji, kicker, title, body, date }) {
   if (pic) img = await new Promise(ok => { const i = new Image(); if (!pic.startsWith('data:')) i.crossOrigin = 'anonymous'; i.onload = () => ok(i); i.onerror = () => ok(null); i.src = pic; });
   if (date) { /* a day to look forward to (or back on): a calendar page */
     const d = new Date(date + 'T12:00:00Z'), mon = d.toLocaleString('en-AU', { month: 'short', timeZone: 'UTC' }), wk = d.toLocaleString('en-AU', { weekday: 'long', timeZone: 'UTC' }), PUR = '#c48bff';
-    const tl = lines(title, 800, 92, 3, W - 2 * P), bl = lines(body, 400, 38, 3, W - 2 * P), H = 760 + (tl.length - 1) * 100 + 84 + (bl.length - 1) * 54 + 140;
-    size(H); glow(W / 2, 330, 560, PUR, '55', H); glow(0, H, 800, ROSE, '14', H);
+    const [tl, tp] = head1(title, 800, 92, 3, W - 2 * P), bl = lines(body, 400, 38, 3, W - 2 * P), H = 760 + (tl.length - 1) * 100 + 84 + (bl.length - 1) * 54 + 140;
+    size(H); glow(W / 2, 330, 560, PUR, '55', H); glow(0, H, 800, ROSE, '14', H); grain(x, W, H);
     const tw = 380, th = 420, X = (W - tw) / 2, Y = 120;
     x.save(); x.shadowColor = 'rgba(0,0,0,.6)'; x.shadowBlur = 60; x.shadowOffsetY = 24; x.beginPath(); x.roundRect(X, Y, tw, th, 70); const g = x.createLinearGradient(0, Y, 0, Y + th); g.addColorStop(0, '#ffffff'); g.addColorStop(1, '#e6e6ee'); x.fillStyle = g; x.fill(); x.restore();
     x.save(); x.beginPath(); x.roundRect(X, Y, tw, th, 70); x.clip(); x.fillStyle = PUR; x.fillRect(X, Y, tw, 120); x.restore();
     font(700, 58); x.fillStyle = '#fff'; x.textAlign = 'center'; x.fillText(mon, W / 2, Y + 82);
     font(800, 230, NUM); x.fillStyle = '#111114'; x.fillText(String(d.getUTCDate()), W / 2, Y + 340); font(600, 36); x.fillStyle = '#6b6b75'; x.fillText(wk, W / 2, Y + 396); x.textAlign = 'left';
     font(600, 40); x.fillStyle = ROSE; x.textAlign = 'center'; x.fillText(kicker, W / 2, 660); x.textAlign = 'left';
-    let y = put(tl, W / 2, 760, 800, 92, 100, '#fff', 'center');
+    let y = put(tl, W / 2, 760, 800, tp, 100, '#fff', 'center');
     put(bl, W / 2, y + 84, 400, 38, 54, DIM, 'center'); foot(H); return c;
   }
   /* a position: the picture on its plum panel, then the name and what it is */
-  const ib = img && inkBox(img), ph = img ? Math.round(Math.max(440, Math.min(760, (W - 2 * (P - 36) - 140) * ib.h / ib.w + 150))) : 0, tl = lines(title, 800, 88, 2, W - 2 * P), bl = lines(body, 400, 38, 7, W - 2 * P), top = 200;
-  const H = top + (ph ? ph + 110 : 80) + (tl.length - 1) * 96 + 70 + (bl.length - 1) * 54 + 140; size(H); glow(W * .8, -40, 900, ROSE, '33', H); glow(0, H, 900, '#5f0042', '66', H);
+  const ib = img && inkBox(img), ph = img ? Math.round(Math.max(440, Math.min(760, (W - 2 * (P - 36) - 140) * ib.h / ib.w + 150))) : 0, [tl, tp] = head1(title, 800, 88, 2, W - 2 * P), bl = lines(body, 400, 38, 7, W - 2 * P), top = 200;
+  const H = top + (ph ? ph + 110 : 80) + (tl.length - 1) * 96 + 70 + (bl.length - 1) * 54 + 140; size(H); glow(W * .8, -40, 900, ROSE, '33', H); glow(0, H, 900, '#5f0042', '66', H); grain(x, W, H);
   font(600, 40); x.fillStyle = ROSE; x.fillText(kicker, P, 150);
   if (img) { const X = P - 36, w = W - 2 * X;
     x.save(); x.shadowColor = 'rgba(0,0,0,.55)'; x.shadowBlur = 50; x.shadowOffsetY = 20; x.beginPath(); x.roundRect(X, top, w, ph, 52); x.fillStyle = '#5f0042'; x.fill(); x.restore();
     x.save(); x.beginPath(); x.roundRect(X, top, w, ph, 52); x.clip(); const b = ib, k = Math.min((w - 140) / b.w, (ph - 120) / b.h, 4); x.imageSmoothingQuality = 'high';
-      x.drawImage(img, X + w / 2 - (b.x + b.w / 2) * k, top + ph / 2 - (b.y + b.h / 2) * k, img.width * k, img.height * k); x.restore();
+      x.drawImage(crisp(img, k), X + w / 2 - (b.x + b.w / 2) * k, top + ph / 2 - (b.y + b.h / 2) * k); x.restore();
     x.lineWidth = 2; x.strokeStyle = 'rgba(255,255,255,.08)'; x.beginPath(); x.roundRect(X, top, w, ph, 52); x.stroke(); }
-  let y = put(tl, P, top + (ph ? ph + 110 : 80), 800, 88, 96, '#fff');
+  let y = put(tl, P, top + (ph ? ph + 110 : 80), 800, tp, 96, '#fff');
   put(bl, P, y + 70, 400, 38, 54, DIM); foot(H); return c;
 }
 async function drawCard({ pic, emoji, kicker, title, body, items, date }) {
@@ -1162,13 +1195,13 @@ function RECS() {
   const c = label('count').toLowerCase(), them = label('them'), per = [];
   for (const s of ['day', 'week', 'month']) per.push(
     { k: 's_' + s, scope: s, m: 'Sessions', n: `Most sessions in ${SCOPES[s][1]}`, v: es => es.length, f: v => plural(v, 'session') },
-    { k: 't_' + s, scope: s, m: `${them}'s ${c}`, n: `Most ${c} for ${them} in ${SCOPES[s][1]}`, v: es => sum(es.map(e => e.count_b || 0)), f: v => `${v} ${c}` },
+    { k: 't_' + s, scope: s, m: `${them}'s ${c}`, n: `Most ${c} for ${them} in ${SCOPES[s][1]}`, v: es => sum(es.map(e => e.count_b || 0)), f: v => nOf(v, c) },
     { k: 'm_' + s, scope: s, m: 'Time together', n: `Most time together in ${SCOPES[s][1]}`, v: es => sum(es.map(e => e.minutes || 0)), f: v => durText(v * 6e4) });
   return [
-    { k: 'them', scope: 'session', m: `${them}'s ${c}`, n: `Most ${c} for ${them} in one session`, v: es => es[0].count_b || 0, f: v => `${v} ${c}` },
+    { k: 'them', scope: 'session', m: `${them}'s ${c}`, n: `Most ${c} for ${them} in one session`, v: es => es[0].count_b || 0, f: v => nOf(v, c) },
     { k: 'long', scope: 'session', m: 'Session length', n: 'Longest session', v: es => es[0].minutes || 0, f: v => durText(v * 6e4) },
-    { k: 'pos', scope: 'session', m: label('list_b'), n: `Most ${label('list_b').toLowerCase()} in one session`, v: es => (es[0].list_b || []).length, f: v => `${v} ${label('list_b').toLowerCase()}` },
-    { k: 'act', scope: 'session', m: label('list_a'), n: `Most ${label('list_a').toLowerCase()} in one session`, v: es => (es[0].list_a || []).length, f: v => `${v} ${label('list_a').toLowerCase()}` }, ...per];
+    { k: 'pos', scope: 'session', m: label('list_b'), n: `Most ${label('list_b').toLowerCase()} in one session`, v: es => (es[0].list_b || []).length, f: v => nOf(v, label('list_b').toLowerCase()) },
+    { k: 'act', scope: 'session', m: label('list_a'), n: `Most ${label('list_a').toLowerCase()} in one session`, v: es => (es[0].list_a || []).length, f: v => nOf(v, label('list_a').toLowerCase()) }, ...per];
 }
 const whenOf = (g) => g.scope === 'session' ? show(g.es[0].started_at, g.es[0].tz, { day: 'numeric', month: 'short', year: 'numeric' }) : g.scope === 'day' ? showDay(g.key, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) : g.scope === 'week' ? `Week of ${showDay(g.key, { day: 'numeric', month: 'short', year: 'numeric' })}` : showDay(g.key + '-15', { month: 'long', year: 'numeric' });
 let podCache = null;
@@ -1190,9 +1223,7 @@ function recordAlerts() {
   for (const r of rs) { const g = top[r.k][0]; if (!g) continue; const e = g.es.at(-1), x = podium().of.get(e.id)?.find(y => y.r.k === r.k && !y.place); if (!x) continue;
     out.push({ key: `s|${r.k}|${g.key}`, at: +new Date(e.started_at), e, title: recordTitle(x) }); }
   for (const r of lockRecords()) { const x = r.top[0];
-    const val = r.f(x.v), m = val.match(/^([\d,]+) (.+)$/), tail = val.match(/^([\d,]+h)$/);
-    out.push({ key: `l|${r.k}|${x.t}`, at: x.end || x.t, title: r.card(x.v), body: `${x.when}.${r.prev ? ` The old best was ${r.f(r.prev)}.` : ''}`, open: () => lockRecordView(r),
-      card: { kicker: 'New record', title: x.when, file: 'Record', items: [{ place: 0, num: m ? m[1] : val, unit: m ? m[2] : '', metric: r.m, scope: r.sc === 'lock' ? '' : r.sc, v: x.v, cmp: r.prev, cmpText: r.prev ? `Old best ${r.f(r.prev)}` : null }] } }); }
+    out.push({ key: `l|${r.k}|${x.t}`, at: x.end || x.t, title: r.card(x.v), body: `${x.when}.${r.prev ? ` The old best was ${r.f(r.prev)}.` : ''}`, open: () => lockRecordView(r), card: lockCard(r, true) }); }
   if (!S.set.recSeen) { S.set.recSeen = out.filter(a => a.at < Date.now() - 36 * 36e5).map(a => a.key); saveSettings(); }
   /* session records are grouped: one notification per session, opening its card */
   const fresh = out.filter(a => !S.set.recSeen.includes(a.key)), bySes = new Map(), rest = [];
@@ -1214,19 +1245,16 @@ const recordLine = (x, short) => {
   return `${PLACE[x.place]}: ${n}${when}.${x.place ? ` The best is ${x.r.f(best.v)}.` : x.prev ? ` The old best was ${x.r.f(x.prev)}.` : ''}`;
 };
 const sessionMedals = e => [...(podium().of.get(e.id) || [])].sort((a, b) => a.place - b.place || podium().rs.indexOf(a.r) - podium().rs.indexOf(b.r));
-const sessionCard = e => { const ms = sessionMedals(e); return { kicker: ms.some(x => !x.place) ? 'New record' : 'Records', title: show(e.started_at, e.tz, { weekday: 'long', day: 'numeric', month: 'long' }), file: 'Records',
+const sessionCard = e => { const ms = sessionMedals(e); return { kicker: ms.some(x => !x.place) ? (Date.now() - new Date(e.started_at) < 7 * 864e5 ? (ms.filter(x => !x.place).length > 1 ? 'New records' : 'New record') : 'Record holder') : 'On the podium', title: show(e.started_at, e.tz, { weekday: 'long', day: 'numeric', month: 'long' }), file: 'Records',
   items: ms.map(x => { const val = x.r.f(x.v), m = val.match(/^([\d,]+) (.+)$/), best = podium().top[x.r.k][0];
     return { place: x.place, num: m ? m[1] : val, unit: m ? m[2] : '', metric: x.r.m, scope: { session: 'One session', day: 'In a day', week: 'In a week', month: 'In a month' }[x.r.scope],
-      note: recordLine(x, true), v: x.v, cmp: x.place ? best.v : x.prev, cmpText: x.place ? (x.v === best.v ? `Equals the record` : `Record is ${x.r.f(best.v)}`) : x.prev ? `Old best ${x.r.f(x.prev)}` : null }; }) }; };
+      note: recordLine(x, true), v: x.v, cmpNum: (c => c == null ? null : (x.r.f(c).match(/^([\d,]+) /) || [, x.r.f(c)])[1])(x.place ? best.v : x.prev), cmp: x.place ? best.v : x.prev, cmpText: x.place ? (x.v === best.v ? `Ties the record of ${x.r.f(best.v)}` : `Record is ${x.r.f(best.v)}`) : x.prev ? `Old best ${x.r.f(x.prev)}` : null }; }) }; };
 /* the session's card: a preview, then send */
 function openSessionCard(e) {
   const card = sessionCard(e), img = h('img.cardpv', { alt: card.items.map(i => `${MEDAL[i.place]} ${i.num} ${i.unit}, ${i.metric}, ${i.scope}. ${i.note}`).join(' ') }); drawCard(card).then(c => { img.src = c.toDataURL('image/png'); });
   sheet('🏆 Records', [img, h('button.btn', { style: 'margin-top:14px', onclick: () => { closeSheet(); viewEntry(e); } }, 'See the session')], async () => { await shareCard(card); closeSheet(); render(); }, () => { closeSheet(); render(); }, `Send to ${label('them')}`);
 }
 const recordTitle = x => `${x.r.f(x.v)} in ${SCOPES[x.r.scope][1]}`.replace(/^(\d+h \d+m|\d+m) in one session$/, '$1, our longest session');
-function recordCard(e, x) {
-  shareCard({ emoji: '🏆', kicker: 'New record', title: `${x.r.f(x.v)} in ${SCOPES[x.r.scope][1]}`.replace(/^(\d+h \d+m|\d+m) in one session$/, '$1, our longest session'), body: `${whenOf(x.g)}.${x.prev ? ` The old best was ${x.r.f(x.prev)}.` : ''}`, file: 'Record' });
-}
 function recordsBox() {
   if (!S.entries.length) return null;
   const { rs, top } = podium(), short = (r, v) => r.f(v).replace(/ .*/, m => /\d/.test(m) ? m : '');
@@ -1241,8 +1269,8 @@ function viewEntry(e) {
   const f = e.film && filmOf(e.film), place = [e.place_name, e.address && e.address !== e.place_name ? e.address : null].filter(Boolean).join(', ');
   sheet(show(e.started_at, e.tz, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }), [
     h('p.dim', { style: 'margin:-14px 4px 18px' }, [show(e.started_at, e.tz, { hour: 'numeric', minute: '2-digit' }), e.minutes != null ? `${e.minutes} min` : null].filter(Boolean).join(', ')),
-    sessionMedals(e).length ? [h('h2', { style: 'margin-top:0' }, 'Records'), h('div.list', null, sessionMedals(e).map(x => h('div.recrow', null,
-      h('div', null, h('b', null, `${MEDAL[x.place]} ${x.r.f(x.v)}`)), h('div.dim.small', null, recordLine(x))))),
+    sessionMedals(e).length ? [h('h2', { style: 'margin-top:0' }, 'Records'), h('div.list', null, sessionCard(e).items.map(i => h('div.recrow', null,
+      h('div', null, h('b', null, `${MEDAL[i.place]} ${i.num}${i.unit ? ' ' + i.unit : ''}`)), h('div.dim.small', null, `${i.metric}, ${i.scope.toLowerCase()}.${i.cmpText ? ` ${i.cmpText}.` : ''}`)))),
       h('button.btn.addt', { onclick: () => { closeSheet(); openSessionCard(e); } }, 'Records card')] : null,
     pos.length ? [h('h2', { style: 'margin-top:0' }, label('list_b')), h('div.list', null, pos.map(p => h('div.vpos', null, picNode(p, true), h('div', null, h('b', null, p.name), p.about ? h('p.dim', null, p.about) : null))))] : null,
     h('h2', null, 'Details'), h('div.list', null, [

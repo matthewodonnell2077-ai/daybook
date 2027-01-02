@@ -975,7 +975,7 @@ function drawRecords(c, x, F, { kicker, title, items }) {
       panel(X, Y, w, th, 38, t.tint); drawMedal(x, X + 66, Y + 96, 34, i.place, NUM);
       const a = text(i.num, X + 32, Y + 222, 800, 92, '#fff', { max: half - (i.unit ? 90 : 0), fam: NUM });
       if (i.unit) text(i.unit, X + 44 + a.wd, Y + 222, 700, 34, t.tint, { max: half - a.wd - 12 });
-      text(clip(i.metric, 600, 30, half), X + 32, Y + 266, 600, 30, '#fff'); text(clip(i.scope, 400, 26, half), X + 32, Y + 302, 400, 26, DIM);
+      text(clip(i.metric, 600, 30, half), X + 32, Y + 266, 600, 30, '#fff'); text(clip(i.place ? `${i.scope} · ${i.cmpText}` : i.scope, 400, 26, half), X + 32, Y + 302, 400, 26, DIM);
       if (full && i.cmp) bars(X + w / 2 + 8, Y + 110, w / 2 - 48, i.v, i.cmp, 'This session', i.cmpText, t.tint); });
     foot(H); return c;
   }
@@ -985,7 +985,7 @@ function drawRecords(c, x, F, { kicker, title, items }) {
   items.forEach((i, k) => { const Y = top + k * rh, t = CARD_TONES[i.place]; if (k) { x.fillStyle = 'rgba(255,255,255,.07)'; x.fillRect(P, Y - 2, W - 2 * P, 2); }
     drawMedal(x, P + 26, Y + 62, 25, i.place, NUM);
     const v = val(i), vp = fit(v, 800, 46, 320, NUM); font(800, vp, NUM); const vw = x.measureText(v).width, room = W - 2 * P - 76 - vw - 28;
-    text(clip(i.metric, 600, 34, room), P + 76, Y + 50, 600, 34, '#fff'); text(clip(i.scope, 400, 26, room), P + 76, Y + 86, 400, 26, DIM);
+    text(clip(i.metric, 600, 34, room), P + 76, Y + 50, 600, 34, '#fff'); text(clip(i.place ? `${i.scope} · ${i.cmpText}` : i.scope, 400, 26, room), P + 76, Y + 86, 400, 26, DIM);
     text(v, W - P, Y + 68, 800, vp, t.tint, { align: 'right', fam: NUM }); });
   foot(H); return c;
 }
@@ -1216,8 +1216,8 @@ const recordLine = (x, short) => {
 const sessionMedals = e => [...(podium().of.get(e.id) || [])].sort((a, b) => a.place - b.place || podium().rs.indexOf(a.r) - podium().rs.indexOf(b.r));
 const sessionCard = e => { const ms = sessionMedals(e); return { kicker: ms.some(x => !x.place) ? 'New record' : 'Records', title: show(e.started_at, e.tz, { weekday: 'long', day: 'numeric', month: 'long' }), file: 'Records',
   items: ms.map(x => { const val = x.r.f(x.v), m = val.match(/^([\d,]+) (.+)$/), best = podium().top[x.r.k][0];
-    return { place: x.place, num: m ? m[1] : val, unit: m ? m[2] : '', metric: x.r.m, scope: x.r.scope === 'session' ? 'One session' : x.r.scope === 'day' ? 'In a day' : x.r.scope === 'week' ? `Week of ${showDay(x.g.key, { day: 'numeric', month: 'short' })}` : showDay(x.g.key + '-15', { month: 'long', year: 'numeric' }),
-      note: recordLine(x, true), v: x.v, cmp: x.place ? best.v : x.prev, cmpText: x.place ? `Best ${x.r.f(best.v)}` : x.prev ? `Old best ${x.r.f(x.prev)}` : null }; }) }; };
+    return { place: x.place, num: m ? m[1] : val, unit: m ? m[2] : '', metric: x.r.m, scope: { session: 'One session', day: 'In a day', week: 'In a week', month: 'In a month' }[x.r.scope],
+      note: recordLine(x, true), v: x.v, cmp: x.place ? best.v : x.prev, cmpText: x.place ? (x.v === best.v ? `Equals the record` : `Record is ${x.r.f(best.v)}`) : x.prev ? `Old best ${x.r.f(x.prev)}` : null }; }) }; };
 /* the session's card: a preview, then send */
 function openSessionCard(e) {
   const card = sessionCard(e), img = h('img.cardpv', { alt: card.items.map(i => `${MEDAL[i.place]} ${i.num} ${i.unit}, ${i.metric}, ${i.scope}. ${i.note}`).join(' ') }); drawCard(card).then(c => { img.src = c.toDataURL('image/png'); });

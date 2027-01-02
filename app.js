@@ -1475,7 +1475,7 @@ async function faceOn() {
   } catch { toast('Face ID was not set up.'); }
 }
 async function unlock() {
-  try { await navigator.credentials.get({ publicKey: { challenge: crypto.getRandomValues(new Uint8Array(32)), allowCredentials: [{ type: 'public-key', id: un64(store.get('face')) }], userVerification: 'required', timeout: 6e4 } }); locked = false; cover.hidden = true; } catch {}
+  try { await navigator.credentials.get({ publicKey: { challenge: crypto.getRandomValues(new Uint8Array(32)), allowCredentials: [{ type: 'public-key', id: un64(store.get('face')) }], userVerification: 'required', timeout: 6e4 } }); locked = false; cover.hidden = true; if (S.user && !S.sheet) load().then(render).catch(() => {}); } catch {}
 }
 function lock() { if (S.user && store.get('face')) { locked = true; $('#unlock').hidden = $('#unlockOut').hidden = false; } cover.hidden = false; }
 $('#unlock').onclick = unlock;

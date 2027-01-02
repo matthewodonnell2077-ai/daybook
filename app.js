@@ -261,7 +261,7 @@ function dayView(d, nm) {
   const g = gap(today(), d);
   const when = `${showDay(d, { weekday: 'long', day: 'numeric', month: 'long' })}. ${g === 0 ? 'Today!' : g > 0 ? `In ${plural(g, 'day')}.` : `${plural(-g, 'day')} ago.`}`;
   const card = { kicker: g < 0 ? 'Remember this one?' : 'Coming up', title: nm, body: when, file: nm, date: d }, img = h('img.cardpv', { alt: `${nm}. ${when}` }); drawCard(card).then(cv => { img.src = cv.toDataURL('image/png'); });
-  sheet(`🎉 ${nm}`, [img], () => shareCard(card), closeSheet, `Send to ${label('them')}`);
+  sheet(`🎉 ${nm}`, [img], async () => { await shareCard(card); closeSheet(); render(); }, closeSheet, `Send to ${label('them')}`);
 }
 /* ---------- the lock tab ---------- */
 /* the lock tab's own picture: the streak as a bar against the record (and target) */
@@ -905,7 +905,7 @@ async function sharePos(p) {
 /* shows the card exactly as it will be sent, with the send button under it */
 function cardSheet(head, card) {
   const img = h('img.cardpv', { alt: [card.kicker, card.title, card.body].filter(Boolean).join('. ') }); drawCard(card).then(cv => { img.src = cv.toDataURL('image/png'); });
-  sheet(head, [img], () => shareCard(card), closeSheet, `Send to ${label('them')}`);
+  sheet(head, [img], async () => { await shareCard(card); closeSheet(); render(); }, closeSheet, `Send to ${label('them')}`);
 }
 /* a picture card to send from the share sheet: optional picture (or an emoji), a coloured line, a big title and a few lines of text */
 /* ---------- the records card (shared with Jemma, so it gets the most care) ----------
@@ -1204,7 +1204,7 @@ function recordAlert(a) {
   const card = a.card || { emoji: '🏆', kicker: 'New record', title: a.title, body: a.body, file: 'Record' };
   return h('button.card.due.recal', { onclick: () => { seen(); if (a.session) return openSessionCard(a.session); const img = h('img.cardpv', { alt: `${a.title}. ${a.body}` }); drawCard(card).then(c => { img.src = c.toDataURL('image/png'); });
     sheet('🏆 New record', [img, h('button.btn', { style: 'margin-top:14px', onclick: () => { closeSheet(); a.open(); } }, 'See the details')],
-    () => shareCard(card), () => { closeSheet(); render(); }, `Send to ${label('them')}`); } },
+    async () => { await shareCard(card); closeSheet(); render(); }, () => { closeSheet(); render(); }, `Send to ${label('them')}`); } },
     h('b', null, `🏆 New record`), h('div', null, a.title), h('div.dim.small', null, 'Tap to open and share'));
 }
 const recordLine = (x, short) => {
@@ -1221,7 +1221,7 @@ const sessionCard = e => { const ms = sessionMedals(e); return { kicker: ms.some
 /* the session's card: a preview, then send */
 function openSessionCard(e) {
   const card = sessionCard(e), img = h('img.cardpv', { alt: card.items.map(i => `${MEDAL[i.place]} ${i.num} ${i.unit}, ${i.metric}, ${i.scope}. ${i.note}`).join(' ') }); drawCard(card).then(c => { img.src = c.toDataURL('image/png'); });
-  sheet('🏆 Records', [img, h('button.btn', { style: 'margin-top:14px', onclick: () => { closeSheet(); viewEntry(e); } }, 'See the session')], () => shareCard(card), () => { closeSheet(); render(); }, `Send to ${label('them')}`);
+  sheet('🏆 Records', [img, h('button.btn', { style: 'margin-top:14px', onclick: () => { closeSheet(); viewEntry(e); } }, 'See the session')], async () => { await shareCard(card); closeSheet(); render(); }, () => { closeSheet(); render(); }, `Send to ${label('them')}`);
 }
 const recordTitle = x => `${x.r.f(x.v)} in ${SCOPES[x.r.scope][1]}`.replace(/^(\d+h \d+m|\d+m) in one session$/, '$1, our longest session');
 function recordCard(e, x) {

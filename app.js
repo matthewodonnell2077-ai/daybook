@@ -394,7 +394,9 @@ async function savePlan(p) {
 function suggest(b) {
   const auto = kind(b.kind).auto, on = S.entries.filter(e => nightOf(e) === b.date).reverse();
   if (auto === 'film') { const e = on.find(x => x.film_night); return e && { result: 'win', e }; }
-  if (auto === 'by') { const e = on.find(x => x.started_by === label('me')) || on.find(x => x.started_by === label('them')); return e && { result: e.started_by === label('me') ? 'win' : 'first', e }; }
+  const tagged = on.find(x => (x.nights || []).includes(b.kind));
+  if (auto === 'by') { const e = on.find(x => x.started_by === label('me')) || on.find(x => x.started_by === label('them')); return e ? { result: e.started_by === label('me') ? 'win' : 'first', e } : tagged && { result: 'win', e: tagged }; }
+  return tagged && { result: 'win', e: tagged };
 }
 function tally(p, assume) {
   if (p.data.results) return p.data.results;
@@ -969,7 +971,7 @@ function viewEntry(e) {
       kv(label('list_a'), e.list_a), kv(label('by'), e.started_by), e.partner ? kv('With', e.partner) : null,
       kv(`${label('them')}: ${label('count')}`, e.count_b), kv(`${label('me')}: ${label('count')}`, e.count_a),
       kv(label('list_e'), e.list_e), kv(label('list_c'), e.list_c), kv(label('list_h'), e.list_h), kv(label('list_f'), e.list_f), kv(label('list_g'), e.list_g),
-      e.film_night ? kv(label('film'), e.film || 'Yes') : e.film ? kv('Film', e.film) : null, f ? kv('Film details', filmLine(f)) : null,
+      (e.nights || []).length ? kv('Night', e.nights.map(x => kind(x).night || kind(x).label || x)) : null, e.film ? kv('Film', e.film) : e.film_night ? kv(label('film'), 'Yes') : null, f ? kv('Film details', filmLine(f)) : null,
       kv(label('list_d'), e.list_d), kv('Place', place), kv('Notes', e.notes),
       kv('Apple Health', e.health_at ? 'Sent' : 'Not sent yet')].filter(Boolean))
   ], () => openEntry(e), closeSheet, 'Edit');
@@ -1004,6 +1006,14 @@ function openEntry(e, draft) {
   filmBox = h('div', { hidden: !wantsFilm() }, filmPicker(v, keep));
   let seen_ = chips('list_f', 6);
   const filmSw = h('button.sw', { type: 'button', 'aria-pressed': String(!!v.film_night), onclick: () => { v.film_night = !v.film_night; const ft = S.set.filmTag; if (ft && v.film_night && !(v.list_f ||= []).includes(ft)) { v.list_f = [...v.list_f, ft]; seen_.replaceWith(seen_ = chips('list_f', 6)); } filmSw.setAttribute('aria-pressed', String(v.film_night)); keep(); } }, label('film'), h('i'));
+  /* themed nights from the plan (movie night, initiation night, ...). Movie night also sets film_night */
+  const NK = (S.set.kinds || []).filter(k => k.night);
+  v.nights = [...new Set([...(v.nights || []), ...(v.film_night ? ['movie'] : [])])];
+  const nightWrap = h('div.chips'), drawNights = () => nightWrap.replaceChildren(...NK.map(k => h('button.chip', { type: 'button', 'aria-pressed': String(v.nights.includes(k.key)), onclick: () => {
+    v.nights = v.nights.includes(k.key) ? v.nights.filter(x => x !== k.key) : [...v.nights, k.key];
+    if (k.key === 'movie') { v.film_night = v.nights.includes('movie'); const ft = S.set.filmTag; if (ft && v.film_night && !(v.list_f ||= []).includes(ft)) { v.list_f = [...v.list_f, ft]; seen_.replaceWith(seen_ = chips('list_f', 6)); } }
+    keep(); drawNights(); } }, k.night))); drawNights();
+  const nightBox = NK.length ? h('div.f', null, h('span', null, 'Night'), nightWrap) : filmSw;
   /* place */
   const pn = h('input', { type: 'text', id: 'pn', placeholder: 'Name', value: v.place_name || '', oninput: x => { v.place_name = x.target.value; keep(); } }), pa = h('input', { type: 'text', id: 'pa', placeholder: 'Address', value: v.address || '', style: 'margin-top:8px', oninput: x => { v.address = x.target.value; keep(); } }), note = h('p.dim.small', { style: 'margin:8px 0' });
   const setPlace = p => { Object.assign(v, p); pn.value = v.place_name || ''; pa.value = v.address || ''; keep(); };
@@ -1016,11 +1026,12 @@ function openEntry(e, draft) {
   sheet(isNew ? 'Log' : show(e.started_at, tz, { day: 'numeric', month: 'long', year: 'numeric' }), [
     h('div.row', null, h('label.f', { style: 'flex:2.3;margin-top:0' }, h('span', null, 'Started'), start_), h('label.f', { style: 'margin-top:0' }, h('span', null, 'Length'), mins)),
     tz !== TZ() ? h('p.dim.small', null, `Times are for ${tz.split('/')[1].replace('_', ' ')}.`) : null,
+    nightBox,
     chips('list_a', 8),
     h('div.f', null, h('span', null, label('by')), seg('started_by', [[label('them'), label('them')], [label('me'), label('me')]])),
     partners().length ? h('div.f', null, h('span', null, 'With'), seg('partner', [[null, label('me')], ...partners().map(p => [p.name, p.name])])) : null,
     h('div.row.f', null, step('count_b', `${label('them')}: ${label('count')}`), step('count_a', `${label('me')}: ${label('count')}`)),
-    S.set.labels?.list_h ? chips('list_h', 5, true) : null, chips('list_c', 6), seen_, v.list_g?.length ? chips('list_g', 8) : null, filmSw, filmBox, chips('list_d', 5), posField(v, keep), chips('list_e', 5), placeBox,
+    S.set.labels?.list_h ? chips('list_h', 5, true) : null, chips('list_c', 6), seen_, v.list_g?.length ? chips('list_g', 8) : null, filmBox, chips('list_d', 5), posField(v, keep), chips('list_e', 5), placeBox,
     h('label.f', null, h('span', null, 'Notes'), notes), err,
     isNew ? null : [e.state ? null : healthLink(e), del(async () => { const { error } = await db.from('entries').delete().eq('id', e.id); if (error) return toast('Could not delete it.'); S.entries = S.entries.filter(x => x.id !== e.id); S.open = S.open.filter(x => x.id !== e.id); closeSheet(); render(); toast('Deleted'); })]
   ], async () => {
@@ -1029,7 +1040,7 @@ function openEntry(e, draft) {
     const at = fromWall(v.start, tz);
     if (new Date(at) > Date.now() + 6e4) return void (err.textContent = 'That start time is in the future.');
     const uniq = k => [...new Set(v[k] || [])];
-    const row = { state: null, started_at: at, tz, minutes: v.minutes, started_by: v.started_by, partner: v.partner || null, count_a: v.count_a, count_b: v.count_b, list_a: uniq('list_a'), list_b: uniq('list_b'), list_c: uniq('list_c'), list_d: uniq('list_d'), list_e: uniq('list_e'), list_f: uniq('list_f'), list_g: uniq('list_g'), list_h: uniq('list_h'), film_night: !!v.film_night, film: wantsFilm() && v.film?.trim() || null, notes: v.notes?.trim() || null, place_name: v.place_name?.trim() || null, address: v.address?.trim() || null, lat: v.lat ?? null, lng: v.lng ?? null };
+    const row = { state: null, started_at: at, tz, minutes: v.minutes, started_by: v.started_by, partner: v.partner || null, count_a: v.count_a, count_b: v.count_b, list_a: uniq('list_a'), list_b: uniq('list_b'), list_c: uniq('list_c'), list_d: uniq('list_d'), list_e: uniq('list_e'), list_f: uniq('list_f'), list_g: uniq('list_g'), list_h: uniq('list_h'), film_night: !!v.film_night, nights: (v.nights || []).filter(x => x !== 'movie' || v.film_night), film: wantsFilm() && v.film?.trim() || null, notes: v.notes?.trim() || null, place_name: v.place_name?.trim() || null, address: v.address?.trim() || null, lat: v.lat ?? null, lng: v.lng ?? null };
     const { data, error } = isNew ? await db.from('entries').insert(row).select().single() : await db.from('entries').update(row).eq('id', e.id).select().single();
     if (error) return void (err.textContent = 'Did not save. Nothing is lost: check your connection and tap Save again.');
     S.entries = [data, ...S.entries.filter(x => x.id !== data.id)].sort((a, b) => a.started_at < b.started_at ? 1 : -1);

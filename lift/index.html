@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en-AU"><head><meta charset="utf-8">
+<title>Lift Log</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://rwgprhluuakkdejfhsbv.supabase.co; base-uri 'none'; form-action 'none'">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Lift Log">
+<meta name="theme-color" content="#15171a">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-180.png">
+<style>
+@font-face{font-family:Barlow;font-weight:400;font-display:swap;src:url(b400.woff2) format('woff2')}@font-face{font-family:Barlow;font-weight:500;font-display:swap;src:url(b500.woff2) format('woff2')}@font-face{font-family:Barlow;font-weight:600;font-display:swap;src:url(b600.woff2) format('woff2')}@font-face{font-family:"Barlow Condensed";font-weight:700;font-display:swap;src:url(bc700.woff2) format('woff2')}
+body{padding-top:env(safe-area-inset-top,0px)}body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);background:#15171a;z-index:9}
+#net{font-size:14px;margin-top:6px}#gate{position:fixed;inset:0;z-index:20;background:#c8202f;color:#fff;overflow:auto;padding:16vh 24px 24px}#gate form{max-width:420px;margin:24px auto 0;display:grid;gap:14px}#gate h1{max-width:420px;margin:auto}#gate label{font-size:15px;display:grid;gap:4px}#gate input{background:#fff;color:#15171a;border:0}#gate button{background:#15171a;color:#fff}#gate p{min-height:1.4em}
+:root{color-scheme:light dark;--bg:light-dark(#fff,#15171a);--ink:light-dark(#15171a,#f3f3f1);--mute:light-dark(#5b6067,#a6abb3);--line:light-dark(#d9dce0,#343940);--soft:light-dark(#f1f2f4,#20242a);--s:light-dark(#257de0,#338ced);--dot:light-dark(#9dbbe0,#45658c);--day:#c8202f;--on:#fff}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+body.c1{--day:#1f5fbf}body.c2{--day:#f2b705;--on:#15171a}body.c3{--day:#1d7a46}
+*{box-sizing:border-box;min-width:0}html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:400 16px/1.45 Barlow,system-ui,sans-serif;overflow-x:clip;padding-bottom:150px;-webkit-text-size-adjust:100%}
+h1,h2,h3,.n{font-family:"Barlow Condensed","Arial Narrow",sans-serif;font-weight:700;line-height:1.05;margin:0}
+h1{font-size:44px}h2{font-size:28px}h3{font-size:24px}p{margin:0}.m{color:var(--mute);font-size:14px}
+button,input,textarea,select{font:600 16px/1.2 Barlow,system-ui,sans-serif;color:inherit}
+button{min-height:44px;border:0;border-radius:8px;background:var(--soft);padding:0 14px;cursor:pointer;touch-action:manipulation}
+button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:3px solid var(--s);outline-offset:2px}
+button.go{background:var(--day);color:var(--on)}button:disabled{opacity:.45}
+input,textarea,select{width:100%;min-height:44px;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+main,header>div{max-width:760px;margin:auto;padding-inline:16px}section{padding-top:22px}[hidden]{display:none!important}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.sp{justify-content:space-between}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0}.chips button{min-height:44px;padding:0 13px;font-size:15px}.chips [aria-pressed=true]{background:var(--ink);color:var(--bg)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+<style>
+header{background:var(--day);color:var(--on);padding:18px 0 16px}
+header .sub{font-size:15px;margin-top:4px}
+header .seg{display:flex;flex-wrap:wrap;gap:6px;margin-top:14px}header .seg button{flex:1 1 92px;background:transparent;color:inherit;border:2px solid currentColor}header .seg [aria-pressed=true]{background:var(--on);color:var(--day)}
+body.c2 header .seg [aria-pressed=true]{color:#f2b705}
+#msg{background:var(--ink);color:var(--bg);padding:10px 16px;font-size:15px}
+</style>
+<header><div><h1 id="ttl">Lift Log</h1><p class="sub" id="sub">Loading your log</p><p id="net" role="status" hidden></p><div class="seg" id="seg"></div></div></header>
+<div id="msg" role="status" hidden></div>
+<main>
+<style>
+.ex{padding:18px 0;border-bottom:1px solid var(--line)}.ex h3{flex:1}.kg{font-size:30px;text-align:right;white-space:nowrap}button.kg{padding:0 10px;margin-top:-8px}.kg small{font:500 13px Barlow,sans-serif;color:var(--mute);margin-left:4px}
+.discs{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+.disc{width:50px;height:50px;min-height:0;padding:0;border-radius:50%;background:transparent;border:3px solid var(--line);font:700 22px "Barlow Condensed",sans-serif;color:var(--mute)}
+.disc.on{background:var(--day);border-color:var(--day);color:var(--on);box-shadow:inset 0 0 0 3px var(--day),inset 0 0 0 4.5px color-mix(in srgb,var(--on) 55%,transparent)}
+.disc.sel{outline:3px solid var(--ink);outline-offset:2px}
+.ed{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:14px;background:var(--soft);border-radius:10px;padding:12px}
+.st{display:grid;grid-template-columns:44px minmax(0,1fr) 44px;align-items:center;text-align:center}.st button{background:var(--bg);padding:0;font-size:24px}.st b{font:700 26px/1 "Barlow Condensed",sans-serif}.st span{display:block;font-size:13px;color:var(--mute)}
+.ed .row{grid-column:1/-1}.nx{display:grid;grid-template-columns:minmax(0,1fr) 160px;gap:10px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}.nx .st button{background:var(--soft)}
+</style>
+<div id="train" data-tab>
+ <div id="log"><div id="exs"></div>
+  <section><label class="m" for="note">Session note</label><textarea id="note" rows="2" placeholder="Sleep, niggles, machine taken"></textarea>
+  <div class="row" style="margin-top:12px"><button class="go" id="fin" style="flex:1">Finish session</button><button id="wipe">Clear</button></div></section></div>
+ <div id="rev" hidden><section><h2>Next time</h2><p class="m" style="margin-top:6px">Every rep hit moves the weight up. Change any of these before you save.</p><div id="nxs"></div>
+  <label class="m" for="sdate" style="display:block;margin-top:14px">Session date</label><input type="date" id="sdate">
+  <div class="row" style="margin-top:14px"><button class="go" id="save" style="flex:1">Save session</button><button id="back">Back</button></div></section></div>
+</div>
+<style>
+.ch{position:relative;margin-top:6px}.ch svg{display:block;width:100%;height:240px;touch-action:pan-y}.ch text{fill:var(--mute);font:500 13px Barlow,sans-serif}
+.tip{position:absolute;top:0;pointer-events:none;background:var(--ink);color:var(--bg);font-size:14px;padding:5px 9px;border-radius:6px;white-space:nowrap}
+.big{font-size:52px}.figs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:14px 0}.figs .n{font-size:30px}
+details{border-bottom:1px solid var(--line);padding:4px 0}summary{min-height:44px;display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer;font-weight:600;list-style:none}summary::-webkit-details-marker{display:none}
+.sets{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 12px;font-size:15px;padding-bottom:10px}.sets b{font-weight:500;text-align:right}
+</style>
+<div id="lifts" data-tab hidden>
+ <section><label class="m" for="lift">Lift</label><select id="lift"></select><div class="chips" id="lmode"></div>
+ <div class="figs" id="lfig"></div><div class="ch" id="lch"></div></section>
+ <section><h2>Sessions</h2><p class="m">Panther accessories show the planned weight and reps for each round you said was done. Chins and dips are the reps you gave.</p><div id="hist" style="margin-top:8px"></div><button id="more" style="margin-top:12px;width:100%">Show more</button></section>
+</div>
+<div id="health" data-tab hidden>
+ <section><div class="row sp" style="margin-bottom:12px;flex-wrap:nowrap"><p class="m" id="sy">Automatic sync is connecting</p><button id="sync">Sync</button></div><div class="chips" id="hg" style="margin-top:0"></div><div class="chips" id="hm"></div><p class="n big" id="hbig"></p><p class="m" id="hsay"></p><div class="chips" id="hr"></div><div class="ch" id="hch"></div></section>
+ <section><h2>Measurements</h2><div id="ml" style="margin-top:8px"></div>
+  <details><summary>Add measurements</summary><div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding-bottom:12px" id="mf"></div><button class="go" id="msave">Save measurements</button></details></section>
+ <section><h2>Automatic sync</h2><p class="m" style="margin:6px 0 10px">Sleep comes from the Shortcut you already run. A second one sends everything else.</p>
+  <details><summary>Set up the second Shortcut</summary><ol style="padding-left:20px;margin:0 0 12px">
+   <li>Duplicate your sleep Shortcut. In its web address change "/tap" to "/health" and delete "&amp;do=sleep". Leave the key as it is.</li>
+   <li>Replace the sleep search with "Find Health Samples": Resting Heart Rate, start date in the last 7 days, group by Day.</li>
+   <li>"Repeat with Each" on those. Inside, a Text action: Start Date (ISO 8601) | rhr | Value.</li>
+   <li>Copy those two actions for each metric you want, changing the type and the word: <span id="words"></span>.</li>
+   <li>Join all the lines into one text with new lines between, and send that as the body, the same way sleep does.</li>
+   <li>Run it once. It should answer "Health saved". Then give it the same automation as your sleep one.</li></ol></details>
+  <details><summary>Paste readings by hand</summary><p class="m" style="margin-bottom:10px">One reading per line: date, metric, value.</p>
+  <textarea id="paste" rows="5" placeholder="2027-01-03, sleep, 6.9&#10;2027-01-03, rhr, 58&#10;2027-01-03, weight, 85.4"></textarea><p class="m" id="pinfo" style="margin:8px 0"></p><button class="go" id="imp" disabled style="margin-bottom:12px">Add readings</button></details></section>
+ <section><button id="out">Sign out on this phone</button></section>
+</div>
+<style>
+.cmp{width:100%;text-align:left;background:transparent;border-radius:0;border-bottom:1px solid var(--line);padding:14px 0;display:block;font-weight:400}.cmp[aria-pressed=true]{box-shadow:inset 0 -3px var(--s)}
+.cmp strong{font-size:18px}.bar{display:grid;grid-template-columns:118px minmax(0,1fr) 44px;gap:8px;align-items:center;font-size:14px;margin-top:6px}.bar i{display:block;height:12px;border-radius:0 4px 4px 0;background:var(--s)}.bar i.lo{background:var(--dot)}.bar b{text-align:right}
+</style>
+<div id="compare" data-tab hidden>
+ <section><h2 id="cfind"></h2><p class="m" id="csay" style="margin-top:8px"></p><div class="chips" id="cg"></div><div id="cl"></div><h3 id="ct" style="margin-top:22px"></h3><div class="ch" id="cch"></div>
+ <p class="m" style="margin-top:12px">Score is the share of target reps hit in a session. Weights kept climbing through the block, so a low score can just mean a heavier bar. These are patterns, not causes.</p></section>
+</div>
+</main>
+<style>
+#dock{position:fixed;inset:auto 0 0;background:var(--bg);border-top:1px solid var(--line);z-index:5}
+nav{display:flex;max-width:760px;margin:auto;padding:6px 8px calc(6px + env(safe-area-inset-bottom,0px))}nav button{flex:1;background:transparent;color:var(--mute);padding:0 4px;border-radius:0}nav [aria-pressed=true]{color:var(--ink);box-shadow:inset 0 3px var(--day)}
+#tm{background:var(--ink);color:var(--bg)}#tm>div{max-width:760px;margin:auto;padding:8px 16px}#tm .n{font-size:34px;flex:1}#tm button{background:color-mix(in srgb,var(--bg) 18%,transparent)}
+</style>
+<div id="dock"><div id="tm" hidden><div class="row"><span class="n" id="tt" role="timer"></span><button id="tp">+30s</button><button id="tx">Skip</button></div></div><nav id="nav"></nav></div>
+<div id="gate" hidden></div>
+<script src="supabase.js"></script>
+<script src="sync.js?v=20270102110434"></script>
+<script src="app.js?v=20270102110434"></script>
+</body></html>

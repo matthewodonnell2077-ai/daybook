@@ -84,17 +84,18 @@ function lockGroups() {
 const lockedNow = () => { const g = lockGroups()[0]; return g?.open ? g.on + (Date.now() - g.b) : 0; };
 
 /* ---------- data ---------- */
-async function all(table) {
+/* every row of a table, in pages: the server hands back at most 1,000 rows per request */
+async function all(table, col = 'started_at', ascending = false) {
   const rows = [];
   for (let i = 0; ; i += 1000) {
-    const { data, error } = await db.from(table).select('*').order('started_at', { ascending: false }).range(i, i + 999);
+    const { data, error } = await db.from(table).select('*').order(col, { ascending }).range(i, i + 999);
     if (error) throw error;
     rows.push(...data);
     if (data.length < 1000) return rows;
   }
 }
 async function load() {
-  const [e, t, s, k, pl, lb, po, sl] = await Promise.all([all('entries'), all('timers'), db.from('settings').select('data').maybeSingle(), db.from('keys').select('tz,created_at,used_at').maybeSingle(), db.from('plans').select('*').order('start_on', { ascending: false }), db.from('library').select('data').maybeSingle(), db.from('positions').select('*').order('ord'), db.from('sleep').select('*').order('night')]);
+  const [e, t, s, k, pl, lb, po, sl] = await Promise.all([all('entries'), all('timers'), db.from('settings').select('data').maybeSingle(), db.from('keys').select('tz,created_at,used_at').maybeSingle(), db.from('plans').select('*').order('start_on', { ascending: false }), db.from('library').select('data').maybeSingle(), all('positions', 'ord', true).then(data => ({ data }), error => ({ error })), all('sleep', 'night', true).then(data => ({ data }), error => ({ error }))]);
   if (s.error) throw s.error;
   if (pl.error) throw pl.error;
   S.sleep = sl.error ? [] : sl.data || []; S.plans = pl.data; S.pos = po.error ? [] : po.data || []; signPics(S.pos);

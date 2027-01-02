@@ -931,16 +931,27 @@ function grain(x, W, H) {
   x.save(); x.fillStyle = x.createPattern(GRAIN, 'repeat'); x.fillRect(0, 0, W, H); x.restore();
 }
 function drawMedal(x, cx, cy, r, place, NUM) {
-  const t = CARD_TONES[place], poly = (pts, col) => { x.fillStyle = col; x.beginPath(); pts.forEach(([a, b], i) => i ? x.lineTo(cx + a * r, cy + b * r) : x.moveTo(cx + a * r, cy + b * r)); x.closePath(); x.fill(); };
-  poly([[-0.66, -1.78], [-0.16, -1.78], [0.16, -0.62], [-0.34, -0.62]], t.ribbon[0]);
-  poly([[0.66, -1.78], [0.16, -1.78], [-0.16, -0.62], [0.34, -0.62]], t.ribbon[1]);
+  const t = CARD_TONES[place], P = (a, b) => [cx + a * r, cy + b * r];
+  /* ribbon: two bands, lighter at the top, shaded where they tuck behind the medal */
+  const band = (pts, col) => { const g = x.createLinearGradient(cx, cy - 1.8 * r, cx, cy - .6 * r); g.addColorStop(0, col); g.addColorStop(.75, col); g.addColorStop(1, 'rgba(0,0,0,.55)');
+    x.beginPath(); pts.forEach((p, i) => i ? x.lineTo(...P(...p)) : x.moveTo(...P(...p))); x.closePath(); x.fillStyle = col; x.fill(); x.fillStyle = g; x.globalAlpha = .35; x.fill(); x.globalAlpha = 1; };
+  band([[-0.66, -1.78], [-0.16, -1.78], [0.16, -0.62], [-0.34, -0.62]], t.ribbon[0]);
+  band([[0.66, -1.78], [0.16, -1.78], [-0.16, -0.62], [0.34, -0.62]], t.ribbon[1]);
+  const metal = (x0, y0, x1, y1, rad) => { const g = x.createRadialGradient(x0, y0, rad * .05, x1, y1, rad * 1.05); t.disc.forEach((col, i) => g.addColorStop(i / (t.disc.length - 1), col)); return g; };
+  /* the loop the ribbon runs through */
+  x.fillStyle = metal(cx - r * .1, cy - r * 1.1, cx, cy - r, r * .3); x.beginPath(); x.roundRect(cx - r * .2, cy - r * 1.13, r * .4, r * .26, r * .1); x.fill();
+  /* outer rim, with a soft drop shadow */
   x.save(); x.shadowColor = 'rgba(0,0,0,.55)'; x.shadowBlur = r * .35; x.shadowOffsetY = r * .12;
-  const g = x.createRadialGradient(cx - r * .38, cy - r * .42, r * .05, cx, cy, r * 1.05); t.disc.forEach((col, i) => g.addColorStop(i / (t.disc.length - 1), col));
-  x.fillStyle = g; x.beginPath(); x.arc(cx, cy, r, 0, Math.PI * 2); x.fill(); x.restore();
-  x.lineWidth = r * .06; x.strokeStyle = 'rgba(0,0,0,.16)'; x.beginPath(); x.arc(cx, cy, r * .76, 0, Math.PI * 2); x.stroke();
-  x.strokeStyle = 'rgba(255,255,255,.45)'; x.lineWidth = r * .025; x.beginPath(); x.arc(cx, cy - r * .02, r * .8, Math.PI * 1.05, Math.PI * 1.75); x.stroke();
-  x.textAlign = 'center'; x.textBaseline = 'middle'; x.font = `800 ${Math.round(r * .95)}px ${NUM}`;
-  x.fillStyle = 'rgba(255,255,255,.5)'; x.fillText(String(place + 1), cx, cy + r * .06 + 2); x.fillStyle = t.ink; x.fillText(String(place + 1), cx, cy + r * .06);
+  x.fillStyle = metal(cx - r * .38, cy - r * .42, cx, cy, r); x.beginPath(); x.arc(cx, cy, r, 0, Math.PI * 2); x.fill(); x.restore();
+  /* the face sits slightly lower than the rim: light from the other side gives the bevel */
+  const face = x.createRadialGradient(cx + r * .3, cy + r * .35, r * .05, cx, cy, r * .9); [...t.disc].reverse().forEach((col, i) => face.addColorStop(i / (t.disc.length - 1), col));
+  x.fillStyle = face; x.beginPath(); x.arc(cx, cy, r * .84, 0, Math.PI * 2); x.fill();
+  x.fillStyle = metal(cx - r * .3, cy - r * .35, cx, cy, r * .8); x.beginPath(); x.arc(cx, cy, r * .8, 0, Math.PI * 2); x.fill();
+  x.lineWidth = r * .03; x.strokeStyle = 'rgba(0,0,0,.14)'; x.beginPath(); x.arc(cx, cy, r * .7, 0, Math.PI * 2); x.stroke();
+  x.strokeStyle = 'rgba(255,255,255,.5)'; x.lineWidth = r * .025; x.beginPath(); x.arc(cx, cy, r * .92, Math.PI * 1.08, Math.PI * 1.7); x.stroke();
+  /* the number, pressed in: a light edge below, dark face */
+  x.textAlign = 'center'; x.textBaseline = 'middle'; x.font = `800 ${Math.round(r * .92)}px ${NUM}`;
+  x.fillStyle = 'rgba(255,255,255,.55)'; x.fillText(String(place + 1), cx, cy + r * .06 + Math.max(1, r * .025)); x.fillStyle = t.ink; x.fillText(String(place + 1), cx, cy + r * .06);
   x.textAlign = 'left'; x.textBaseline = 'alphabetic';
 }
 function drawRecords(c, x, F, { kicker, title, items }) {

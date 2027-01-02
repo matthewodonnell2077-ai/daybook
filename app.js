@@ -527,7 +527,7 @@ function item(e) {
   const where = e.place_name && e.place_name !== 'Home' ? e.place_name : null, unsent = !e.health_at;
   return h('button.item', { onclick: () => viewEntry(e) },
     h('div.d', null, show(e.started_at, e.tz, { day: 'numeric' }), h('span', null, show(e.started_at, e.tz, { month: 'short' }))),
-    h('div.t', null, (e.list_a || []).join(', ') || 'Entry'),
+    h('div.t', null, podium().of.has(e.id) ? h('span.recb', null, MEDAL[Math.min(...podium().of.get(e.id).map(x => x.place))] + ' ') : null, (e.list_a || []).join(', ') || 'Entry'),
     h('div.m', null, [show(e.started_at, e.tz, { weekday: 'short', hour: 'numeric', minute: '2-digit' }), e.minutes != null && `${e.minutes} min`, (e.list_b || []).join(', '), where, e.film].filter(Boolean).join(' · '), unsent ? h('span.tag', null, ' · Not in Health') : null));
 }
 function home() {
@@ -777,6 +777,7 @@ function trendsPage() {
     rows.length ? [grp('Going up', rows.filter(m => m.dir > 0)), grp('Going down', rows.filter(m => m.dir < 0)), grp('Steady', rows.filter(m => !m.dir))] : h('p.card', null, 'Trends show once there are a few months logged.'),
     pj.length ? [h('h2', null, `Where ${y} is heading`), h('div.card.trs', null, pj)] : null,
     wornStats(),
+    recordsBox(),
     h('h2', null, 'Through the year'), h('div.chips', { style: 'margin-bottom:12px' }, Object.entries(CHARTS()).map(([k, [n]]) => h('button.chip', { type: 'button', 'aria-pressed': String((S.chart || 'sessions') === k), onclick: () => { S.chart = k; render(); } }, n))), yearChart(),
     S.entries.length ? [h('h2', null, 'Year on year'), yearTable(), h('p.dim.small', null, `${S.set.loggedNote || ''} Weekly figures only count logged days. A dash means under two weeks so far.`.trim())] : null);
 }
@@ -988,12 +989,66 @@ function filmStats() {
 
 /* ---------- log or edit an entry ---------- */
 /* a finished session, read only; Edit opens the form */
+/* ---------- records ----------
+   A session breaks a record when it beats every session before it (ties don't count), once there are 5 earlier sessions to beat. */
+const RECS = () => [
+  { k: 'them', n: `Most ${label('count').toLowerCase()} for ${label('them')}`, v: e => e.count_b || 0, f: v => `${v} ${label('count').toLowerCase()}`, card: v => `${v} ${label('count').toLowerCase()} in one session` },
+  { k: 'me', n: `Most ${label('count').toLowerCase()} for ${label('me')}`, v: e => e.count_a || 0, f: v => `${v} ${label('count').toLowerCase()}`, card: v => `${v} ${label('count').toLowerCase()} for ${label('me')} in one session` },
+  { k: 'long', n: 'Longest session', v: e => e.minutes || 0, f: v => durText(v * 6e4), card: v => `${durText(v * 6e4)}, our longest session` },
+  { k: 'pos', n: `Most ${label('list_b').toLowerCase()} in one session`, v: e => (e.list_b || []).length, f: v => `${v} ${label('list_b').toLowerCase()}`, card: v => `${v} ${label('list_b').toLowerCase()} in one session` },
+  { k: 'act', n: `Most ${label('list_a').toLowerCase()} in one session`, v: e => (e.list_a || []).length, f: v => `${v} ${label('list_a').toLowerCase()}`, card: v => `${v} ${label('list_a').toLowerCase()} in one session` }];
+function records() {
+  const rs = RECS(), best = {}, broke = new Map();
+  [...S.entries].sort((a, b) => a.started_at < b.started_at ? -1 : 1).forEach((e, i) => rs.forEach(r => {
+    const v = r.v(e), b = best[r.k];
+    if (b && i >= 5 && v > b.v && v > 0) (broke.get(e.id) || broke.set(e.id, []).get(e.id)).push({ r, v, prev: b });
+    if (!b || v > b.v) best[r.k] = { v, e };
+  }));
+  return { rs, best, broke };
+}
+/* the top three sessions for each record: highest first, and on a tie whoever got there first keeps the place */
+const MEDAL = ['🥇', '🥈', '🥉'], PLACE = ['1st', '2nd', '3rd'];
+let podCache = null;
+function podium() {
+  if (podCache?.arr === S.entries) return podCache;
+  const rs = RECS(), top = {}, of = new Map(), old = records().broke;
+  for (const r of rs) {
+    top[r.k] = S.entries.filter(e => r.v(e) > 0).sort((a, b) => r.v(b) - r.v(a) || (a.started_at < b.started_at ? -1 : 1)).slice(0, 3);
+    top[r.k].forEach((e, i) => (of.get(e.id) || of.set(e.id, []).get(e.id)).push({ r, place: i, v: r.v(e), prev: i === 0 ? (old.get(e.id) || []).find(x => x.r.k === r.k)?.prev : null }));
+  }
+  return podCache = { arr: S.entries, rs, top, of };
+}
+function recordCard(e, x) {
+  shareCard({ emoji: '🏆', kicker: 'New record', title: x.r.card(x.v), body: `${show(e.started_at, e.tz, { weekday: 'long', day: 'numeric', month: 'long' })}.${x.prev ? ` The old best was ${x.r.f(x.prev.v)}.` : ''}`, file: 'Record' });
+}
+/* best weeks, months and locks, worked out from everything logged */
+function periodRecords() {
+  const by = (f) => { const m = new Map(); for (const e of S.entries) { const k = f(e); m.set(k, (m.get(k) || 0) + 1); } return [...m].sort((a, b) => b[1] - a[1])[0]; };
+  const monday = d => addDay(d, -((new Date(d + 'T12:00:00Z').getUTCDay() + 6) % 7));
+  const wk = by(e => monday(dayOf(e))), mo = by(e => dayOf(e).slice(0, 7)), lk = lockGroups().sort((a, b) => b.on - a.on)[0];
+  const out = [];
+  if (wk) out.push(['Most sessions in a week', plural(wk[1], 'session'), `Week of ${showDay(wk[0], { day: 'numeric', month: 'short', year: 'numeric' })}`]);
+  if (mo) out.push(['Most sessions in a month', plural(mo[1], 'session'), showDay(mo[0] + '-15', { month: 'long', year: 'numeric' })]);
+  if (lk) out.push([`Longest time ${label('timer').toLowerCase()}`, durText(lk.on) + (lk.open ? ' (now)' : ''), show(lk.ts[0].started_at, lk.ts[0].tz, { day: 'numeric', month: 'short', year: 'numeric' })]);
+  return out;
+}
+function recordsBox() {
+  if (!S.entries.length) return null;
+  const { rs, top } = podium(), when = e => show(e.started_at, e.tz, { day: 'numeric', month: 'short', year: 'numeric' });
+  return [h('h2', null, 'Records'), h('div.list', null,
+    rs.filter(r => top[r.k].length).map(r => h('button.item', { onclick: () => viewEntry(top[r.k][0]) }, h('div.d', null, '🥇'), h('div.t', null, r.f(r.v(top[r.k][0]))),
+      h('div.m', null, [`${r.n} · ${when(top[r.k][0])}`, ...top[r.k].slice(1).map((e, i) => `${MEDAL[i + 1]} ${r.k === 'long' ? durText(r.v(e) * 6e4) : r.v(e)}`)].join(' · ')))),
+    periodRecords().map(([n, v, w]) => h('div.item', null, h('div.d', null, '🥇'), h('div.t', null, v), h('div.m', null, `${n} · ${w}`))))];
+}
 function viewEntry(e) {
   const kv = (k, v) => v == null || v === '' || (Array.isArray(v) && !v.length) ? null : h('div.kv', null, h('span.dim', null, k), h('span', null, Array.isArray(v) ? v.join(', ') : String(v)));
   const pos = (e.list_b || []).map(n => S.pos.find(p => pkey(p.name) === pkey(n)) || { id: 'x', name: n, about: '' });
   const f = e.film && filmOf(e.film), place = [e.place_name, e.address && e.address !== e.place_name ? e.address : null].filter(Boolean).join(', ');
   sheet(show(e.started_at, e.tz, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }), [
     h('p.dim', { style: 'margin:-14px 4px 18px' }, [show(e.started_at, e.tz, { hour: 'numeric', minute: '2-digit' }), e.minutes != null ? `${e.minutes} min` : null].filter(Boolean).join(', ')),
+    (podium().of.get(e.id) || []).length ? [h('h2', { style: 'margin-top:0' }, 'Records'), h('div.list', null, podium().of.get(e.id).sort((a, b) => a.place - b.place).map(x => h('div.recrow', null,
+      h('div', null, h('b', null, `${MEDAL[x.place]} ${x.r.f(x.v)}`)), h('div.dim.small', null, `${PLACE[x.place]}: ${x.r.n.replace(/^./, c => c.toLowerCase())}.${x.place ? ` The best is ${x.r.f(x.r.v(podium().top[x.r.k][0]))}.` : x.prev ? ` The old best was ${x.r.f(x.prev.v)}.` : ''}`),
+      x.place === 0 ? h('button.btn.addt', { onclick: () => recordCard(e, x) }, `Send to ${label('them')}`) : null)))] : null,
     pos.length ? [h('h2', { style: 'margin-top:0' }, label('list_b')), h('div.list', null, pos.map(p => h('div.vpos', null, picNode(p, true), h('div', null, h('b', null, p.name), p.about ? h('p.dim', null, p.about) : null))))] : null,
     h('h2', null, 'Details'), h('div.list', null, [
       kv(label('list_a'), e.list_a), kv(label('by'), e.started_by), e.partner ? kv('With', e.partner) : null,

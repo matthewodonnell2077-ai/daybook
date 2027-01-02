@@ -139,3 +139,4 @@ summary:after{content:"";width:8px;height:8px;border:solid var(--dim);border-wid
 .err{color:#ff9b9b;margin:12px 4px 0}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 @media(prefers-reduced-transparency:reduce){.bar4,.round,#toast{background:#26262a;-webkit-backdrop-filter:none;backdrop-filter:none}}
+.recrow{padding:14px 0;border-bottom:1px solid var(--line,#2a2a2e)}.recrow:last-child{border-bottom:0}.recrow .small{margin-top:4px}.recrow .btn{margin-top:10px}

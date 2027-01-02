@@ -262,7 +262,7 @@ function dayAll(date, xs) {
 function dayView(d, nm) {
   const g = gap(today(), d);
   const when = `${showDay(d, { weekday: 'long', day: 'numeric', month: 'long' })}. ${g === 0 ? 'Today!' : g > 0 ? `In ${plural(g, 'day')}.` : `${plural(-g, 'day')} ago.`}`;
-  const card = { kicker: g < 0 ? 'Remember this one?' : 'Coming up', title: nm, body: when, file: nm, date: d }, img = h('img.cardpv', { alt: `${nm}. ${when}` }); drawCard(card).then(cv => { img.src = cv.toDataURL('image/png'); });
+  const card = { kicker: g < 0 ? 'Remember this one?' : g === 0 ? 'Today' : 'Coming up', title: nm, body: g === 0 ? 'All day today.' : g > 0 ? `In ${plural(g, 'day')}.` : `${plural(-g, 'day')} ago.`, file: nm, date: d }, img = h('img.cardpv', { alt: `${nm}. ${when}` }); drawCard(card).then(cv => { img.src = cv.toDataURL('image/png'); });
   sheet(`🎉 ${nm}`, [img], async () => { await shareCard(card); closeSheet(); render(); }, closeSheet, `Send to ${label('them')}`);
 }
 /* ---------- the lock tab ---------- */
@@ -576,7 +576,7 @@ function item(e) {
 function home() {
   return h('main.page', null, h('div.top', null, h('h1', null, show(Date.now(), TZ(), { weekday: 'long' }), h('small', null, show(Date.now(), TZ(), { day: 'numeric', month: 'long' }))), h('button.round', { 'aria-label': 'Settings', onclick: () => { S.tab = 'settings'; render(); scrollTo(0, 0); } }, svg('M4 8h10M18 8h2M4 16h2M10 16h10', '<circle cx="16" cy="8" r="2"/><circle cx="8" cy="16" r="2"/>'))),
     !S.entries.length && !S.timers.length ? h('p.card', null, 'You are signed in. Your history has not been attached to this account yet.') : null,
-    recordAlerts().map(recordAlert), S.open.map(openCard), endCard(), dueCards(), timerCard(), planCard(), featCard(), yearCard(), syncCard(),
+    recordAlerts().map(recordAlert), featAlert(), S.open.map(openCard), endCard(), dueCards(), timerCard(), planCard(), featCard(), yearCard(), syncCard(),
     S.entries.length ? [h('h2', null, 'Latest'), h('div.list', null, S.entries.slice(0, 4).map(item))] : null);
 }
 function history_() {
@@ -894,8 +894,8 @@ function featCard() {
   if (!S.pos.length) return null;
   rotateFeatured();
   const { p, pool } = featured();
-  if (!p) return pool.length ? h('section.card.feat', null, h('b', null, `You have skipped all ${pool.length} you can do right now.`), h('button.btn', { style: 'margin-top:14px', onclick: () => { S.set.posSkip = []; S.set.posShown = null; saveSettings(); render(); } }, 'Start again')) : null;
-  const skip = () => { (S.set.posSkip ||= []).push(p.id); S.set.posShown = null; rotateFeatured(); saveSettings(); render(); toast(`Skipped ${p.name}`); };
+  if (!p) return pool.length ? h('section.card.feat', null, h('b', null, `You have skipped all ${pool.length} you can do right now.`), h('button.btn', { style: 'margin-top:14px', onclick: () => { S.set.posSkip = []; S.set.posShown = null; rotateFeatured(); S.set.posSeen = S.set.posShown?.id; saveSettings(); render(); } }, 'Start again')) : null;
+  const skip = () => { (S.set.posSkip ||= []).push(p.id); S.set.posShown = null; rotateFeatured(); S.set.posSeen = S.set.posShown?.id; saveSettings(); render(); toast(`Skipped ${p.name}`); };
   return h('section.card.feat', null, h('button.fhead', { onclick: () => openPos(p) }, picNode(p, true), h('div', null, h('div.dim.small', null, forWho(p)), h('b', null, p.name), h('p.dim', null, p.about || ''))),
     h('div.acts', null, h('button.btn', { onclick: skip }, 'Skip'), h('button.btn.go', { onclick: () => sharePos(p) }, `Send to ${label('them')}`)));
 }
@@ -905,6 +905,15 @@ function openPos(p) {
   draw(); sheet(p.name, [box], closeSheet, closeSheet, 'Done');
 }
 /* a picture card to send from the share sheet */
+/* a new featured position that arrived by itself (after 30 days, or when a lock changed what can be done) shows on Today until opened */
+function featAlert() {
+  if (!S.pos.length) return null;
+  rotateFeatured(); const { p } = featured();
+  if (!('posSeen' in S.set)) { S.set.posSeen = p?.id || null; saveSettings(); return null; }
+  if (!p || S.set.posSeen === p.id) return null;
+  return h('button.card.due.recal.featal', { onclick: () => { S.set.posSeen = p.id; saveSettings(); sharePos(p); } },
+    h('b', null, 'New featured position'), h('div', null, p.name), h('div.dim.small', null, 'Tap to open and share'));
+}
 async function sharePos(p) {
   const kicker = forOther(p) ? `Featured: one for you and ${withWho(p)}` : 'Featured position, not tried yet';
   cardSheet(p.name, { pic: picUrl(p), kicker, title: p.name, body: p.about, file: p.name });
@@ -912,7 +921,7 @@ async function sharePos(p) {
 /* shows the card exactly as it will be sent, with the send button under it */
 function cardSheet(head, card) {
   const img = h('img.cardpv', { alt: [card.kicker, card.title, card.body].filter(Boolean).join('. ') }); drawCard(card).then(cv => { img.src = cv.toDataURL('image/png'); });
-  sheet(head, [img], async () => { await shareCard(card); closeSheet(); render(); }, closeSheet, `Send to ${label('them')}`);
+  sheet(head, [img], async () => { await shareCard(card); closeSheet(); render(); }, () => { closeSheet(); render(); }, `Send to ${label('them')}`);
 }
 /* a picture card to send from the share sheet: optional picture (or an emoji), a coloured line, a big title and a few lines of text */
 /* ---------- the records card (shared with Jemma, so it gets the most care) ----------

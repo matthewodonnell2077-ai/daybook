@@ -766,7 +766,8 @@ function trendView(row) {
   const { m, W, stats, LN } = row.ctx, D = 864e5, first = S.timers.length ? Math.min(...S.timers.map(x => +new Date(x.started_at))) : Infinity;
   /* any span of days as one "week-like" bucket; rates and hours come out per week so every row reads in the same unit */
   const span = (a, b) => { const days = gap(a, b) + 1, d = overlap(a, b); return { start: a, end: b, d: m.k === 'rate' ? d : Math.max(d, 4), es: d ? between(a, b) : [], hrs: timerHours(Math.max(startOf(a), first), startOf(b) + D) / days * 7, sl: LN.filter(n => n.night >= a && n.night <= b).map(n => n.asleep) }; };
-  const one = w => { if (m.k === 'rate' && w.d > 0 && w.d < 4) return sum(w.es.map(m.w)) / w.d * 7; const s = stats(m, [w]); return m.k === 'avg' || m.k === 'pct' ? (s.n ? s.val : null) : s.val; };
+  const one = w => { if (m.k === 'sleep') return w.sl.length ? sum(w.sl) / w.sl.length : null; /* the detail shows any locked night; the trend itself still needs 2 a week */
+    if (m.k === 'rate' && w.d > 0 && w.d < 4) return sum(w.es.map(m.w)) / w.d * 7; const s = stats(m, [w]); return m.k === 'avg' || m.k === 'pct' ? (s.n ? s.val : null) : s.val; };
   const weeks = W.slice(0, 52).map(w => ({ w, v: one(w) })).reverse(), vals = weeks.map(x => x.v).filter(v => v != null);
   const num = v => v == null ? '–' : row.u(v).split(' ')[0], unit = row.u(row.x).split(' ').slice(1).join(' ');
   /* chart: 52 weekly bars, recent ones in colour, both averages as lines */

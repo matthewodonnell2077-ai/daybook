@@ -345,12 +345,12 @@ function lockRecords() {
   if (lrCache?.key === key) return lrCache.out;
   const gs = lockGroups(), c = label('count').toLowerCase(), them = label('them'), L = label('timer').toLowerCase(), D = 864e5, when = g => show(g.ts[0].started_at, g.ts[0].tz, { day: 'numeric', month: 'short', year: 'numeric' });
   const per = (name, step, fmt) => { if (!S.timers.length) return []; const first = Math.min(...S.timers.map(t => +new Date(t.started_at))), out = [];
-    let d = step(dateIn(first, TZ()), 0); while (startOf(d) <= Date.now()) { const n = step(d, 1), v = timerHours(startOf(d), Math.min(startOf(n), Date.now())); if (v > 0) out.push({ v, t: startOf(d), when: fmt(d) }); d = n; } return out; };
+    let d = step(dateIn(first, TZ()), 0); while (startOf(d) <= Date.now()) { const n = step(d, 1), v = timerHours(startOf(d), Math.min(startOf(n), Date.now())); if (v > 0) out.push({ v, t: startOf(d), end: Math.min(startOf(n), Date.now()), when: fmt(d) }); d = n; } return out; };
   const weeks = per('week', (d, n) => n ? addDay(d, 7) : sunday(d), d => `Week of ${showDay(d, { day: 'numeric', month: 'short', year: 'numeric' })}`);
   const months = per('month', (d, n) => n ? (d.slice(5, 7) === '12' ? `${+d.slice(0, 4) + 1}-01-01` : `${d.slice(0, 4)}-${String(+d.slice(5, 7) + 1).padStart(2, '0')}-01`) : d.slice(0, 8) + '01', d => showDay(d.slice(0, 8) + '15', { month: 'long', year: 'numeric' }));
   const years = per('year', (d, n) => n ? `${+d.slice(0, 4) + 1}-01-01` : d.slice(0, 4) + '-01-01', d => d.slice(0, 4));
   const inLock = g => S.entries.filter(e => +new Date(e.started_at) >= g.a && +new Date(e.started_at) <= g.b);
-  const lockItems = f => gs.map(g => ({ v: f(g), t: g.a, when: when(g), g })).filter(x => x.v > 0);
+  const lockItems = f => gs.map(g => ({ v: f(g), t: g.a, end: g.b, when: when(g), g })).filter(x => x.v > 0);
   const hrs = v => `${Math.round(v).toLocaleString()}h`;
   const defs = [
     { k: 'long', n: `Longest time ${L}`, items: lockItems(g => g.on / 36e5), f: v => durText(v * 36e5), card: v => `${durText(v * 36e5)} ${L}` },
@@ -365,7 +365,7 @@ function lockRecords() {
 }
 function lockRecordView(r) {
   sheet(r.n, [h('div.list', null, r.top.map((x, i) => h('div.recrow', null, h('div', null, h('b', null, `${MEDAL[i]} ${r.f(x.v)}`)), h('div.dim.small', null, `${x.when}${!i && r.prev ? `. The old best was ${r.f(r.prev)}.` : ''}`),
-    !i ? h('button.btn.addt', { onclick: () => shareCard({ emoji: '🏆', kicker: 'New record', title: r.card(x.v), body: `${x.when}.${r.prev ? ` The old best was ${r.f(r.prev)}.` : ''}`, file: 'Record' }) }, `Send to ${label('them')}`) : null)))], closeSheet, closeSheet, 'Done');
+    null)))], closeSheet, closeSheet, 'Done');
 }
 function lockRecordsBox() {
   const rs = lockRecords(); if (!rs.length) return null;
@@ -568,7 +568,7 @@ function item(e) {
 function home() {
   return h('main.page', null, h('div.top', null, h('h1', null, show(Date.now(), TZ(), { weekday: 'long' }), h('small', null, show(Date.now(), TZ(), { day: 'numeric', month: 'long' }))), h('button.round', { 'aria-label': 'Settings', onclick: () => { S.tab = 'settings'; render(); scrollTo(0, 0); } }, svg('M4 8h10M18 8h2M4 16h2M10 16h10', '<circle cx="16" cy="8" r="2"/><circle cx="8" cy="16" r="2"/>'))),
     !S.entries.length && !S.timers.length ? h('p.card', null, 'You are signed in. Your history has not been attached to this account yet.') : null,
-    S.open.map(openCard), endCard(), dueCards(), timerCard(), planCard(), featCard(), yearCard(), syncCard(),
+    recordAlerts().map(recordAlert), S.open.map(openCard), endCard(), dueCards(), timerCard(), planCard(), featCard(), yearCard(), syncCard(),
     S.entries.length ? [h('h2', null, 'Latest'), h('div.list', null, S.entries.slice(0, 4).map(item))] : null);
 }
 function history_() {
@@ -1056,6 +1056,24 @@ function podium() {
   }
   return podCache = { arr: S.entries, rs, top, of };
 }
+/* new first places show on Today until opened; that is where the share card lives */
+function recordAlerts() {
+  const out = [], { rs, top } = podium();
+  for (const r of rs) { const g = top[r.k][0]; if (!g) continue; const e = g.es.at(-1), x = podium().of.get(e.id)?.find(y => y.r.k === r.k && !y.place); if (!x) continue;
+    out.push({ key: `s|${r.k}|${g.key}`, at: +new Date(e.started_at), title: recordTitle(x), body: `${whenOf(g)}.${x.prev ? ` The old best was ${r.f(x.prev)}.` : ''}`, open: () => viewEntry(e) }); }
+  for (const r of lockRecords()) { const x = r.top[0];
+    out.push({ key: `l|${r.k}|${x.t}`, at: x.end || x.t, title: r.card(x.v), body: `${x.when}.${r.prev ? ` The old best was ${r.f(r.prev)}.` : ''}`, open: () => lockRecordView(r) }); }
+  if (!S.set.recSeen) { S.set.recSeen = out.filter(a => a.at < Date.now() - 36 * 36e5).map(a => a.key); saveSettings(); }
+  return out.filter(a => !S.set.recSeen.includes(a.key));
+}
+function recordAlert(a) {
+  const seen = () => { S.set.recSeen = [...S.set.recSeen, a.key].slice(-300); saveSettings(); };
+  return h('button.card.due.recal', { onclick: () => { seen(); sheet('🏆 New record', [h('p', { style: 'font-size:22px;font-weight:700;margin:0 4px 6px' }, a.title), h('p.dim', { style: 'margin:0 4px 18px' }, a.body),
+      h('button.btn', { onclick: () => { closeSheet(); a.open(); } }, 'See the details')],
+    () => shareCard({ emoji: '🏆', kicker: 'New record', title: a.title, body: a.body, file: 'Record' }), () => { closeSheet(); render(); }, `Send to ${label('them')}`); } },
+    h('b', null, `🏆 New record`), h('div', null, a.title), h('div.dim.small', null, 'Tap to open and share'));
+}
+const recordTitle = x => `${x.r.f(x.v)} in ${SCOPES[x.r.scope][1]}`.replace(/^(\d+h \d+m|\d+m) in one session$/, '$1, our longest session');
 function recordCard(e, x) {
   shareCard({ emoji: '🏆', kicker: 'New record', title: `${x.r.f(x.v)} in ${SCOPES[x.r.scope][1]}`.replace(/^(\d+h \d+m|\d+m) in one session$/, '$1, our longest session'), body: `${whenOf(x.g)}.${x.prev ? ` The old best was ${x.r.f(x.prev)}.` : ''}`, file: 'Record' });
 }
@@ -1075,7 +1093,7 @@ function viewEntry(e) {
     h('p.dim', { style: 'margin:-14px 4px 18px' }, [show(e.started_at, e.tz, { hour: 'numeric', minute: '2-digit' }), e.minutes != null ? `${e.minutes} min` : null].filter(Boolean).join(', ')),
     (podium().of.get(e.id) || []).length ? [h('h2', { style: 'margin-top:0' }, 'Records'), h('div.list', null, podium().of.get(e.id).sort((a, b) => a.place - b.place).map(x => h('div.recrow', null,
       h('div', null, h('b', null, `${MEDAL[x.place]} ${x.r.f(x.v)}`)), h('div.dim.small', null, `${PLACE[x.place]}: ${x.r.n.replace(/^./, c => c.toLowerCase())}${x.r.scope === 'session' ? '' : `, ${whenOf(x.g)}`}.${x.place ? ` The best is ${x.r.f(podium().top[x.r.k][0].v)}.` : x.prev ? ` The old best was ${x.r.f(x.prev)}.` : ''}`),
-      x.place === 0 ? h('button.btn.addt', { onclick: () => recordCard(e, x) }, `Send to ${label('them')}`) : null)))] : null,
+      null)))] : null,
     pos.length ? [h('h2', { style: 'margin-top:0' }, label('list_b')), h('div.list', null, pos.map(p => h('div.vpos', null, picNode(p, true), h('div', null, h('b', null, p.name), p.about ? h('p.dim', null, p.about) : null))))] : null,
     h('h2', null, 'Details'), h('div.list', null, [
       kv(label('list_a'), e.list_a), kv(label('by'), e.started_by), e.partner ? kv('With', e.partner) : null,

@@ -58,6 +58,9 @@
     return rows.map(r => r.night ? { d: new Date(Date.parse(r.night + 'T00:00:00Z') + 864e5).toISOString().slice(0, 10), m: 'sleep', v: +(r.asleep / 60).toFixed(2), u: r.updated_at } : { d: r.day, m: r.metric, v: +r.value, u: r.updated_at });
   };
 
+  /* background signals for the Compare page, worked out in the database: neutral names and numbers only */
+  window.liftSignals = async days => { await ready; const { data, error } = await sb.rpc('lift_signals', { p_days: days }); if (error) throw error; return data; };
+
   /* ---- sign in ---- */
   function gate(msg) {
     const g = $('gate'); g.hidden = false;

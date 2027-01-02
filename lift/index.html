@@ -79,12 +79,10 @@ details{border-bottom:1px solid var(--line);padding:4px 0}summary{min-height:44p
  <section><h2>Measurements</h2><div id="ml" style="margin-top:8px"></div>
   <details><summary>Add measurements</summary><div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding-bottom:12px" id="mf"></div><button class="go" id="msave">Save measurements</button></details></section>
  <section><h2>Automatic sync</h2><p class="m" style="margin:6px 0 10px">Sleep comes from the Shortcut you already run. A second one sends everything else.</p>
-  <details><summary>Set up the second Shortcut</summary><ol style="padding-left:20px;margin:0 0 12px">
-   <li>Duplicate your sleep Shortcut. In its web address change "/tap" to "/health" and delete "&amp;do=sleep". Leave the key as it is.</li>
-   <li>Replace the sleep search with "Find Health Samples": Resting Heart Rate, start date in the last 7 days, group by Day.</li>
-   <li>"Repeat with Each" on those. Inside, a Text action: Start Date (ISO 8601) | rhr | Value.</li>
-   <li>Copy those two actions for each metric you want, changing the type and the word: <span id="words"></span>.</li>
-   <li>Join all the lines into one text with new lines between, and send that as the body, the same way sleep does.</li>
+  <details><summary>Add another metric</summary><ol style="padding-left:20px;margin:0 0 12px">
+   <li>Duplicate your sleep Shortcut and change the sleep type to the metric you want.</li>
+   <li>In its web address, change "/tap" to "/health" and "do=sleep" to "m=" plus the word for that metric: <span id="words"></span>.</li>
+   <li>For anything that adds up over a day (steps, active energy, food, water), turn on group by Day in the search.</li>
    <li>Run it once. It should answer "Health saved". Then give it the same automation as your sleep one.</li></ol></details>
   <details><summary>Paste readings by hand</summary><p class="m" style="margin-bottom:10px">One reading per line: date, metric, value.</p>
   <textarea id="paste" rows="5" placeholder="2027-01-03, sleep, 6.9&#10;2027-01-03, rhr, 58&#10;2027-01-03, weight, 85.4"></textarea><p class="m" id="pinfo" style="margin:8px 0"></p><button class="go" id="imp" disabled style="margin-bottom:12px">Add readings</button></details></section>
@@ -107,6 +105,6 @@ nav{display:flex;max-width:760px;margin:auto;padding:6px 8px calc(6px + env(safe
 <div id="dock"><div id="tm" hidden><div class="row"><span class="n" id="tt" role="timer"></span><button id="tp">+30s</button><button id="tx">Skip</button></div></div><nav id="nav"></nav></div>
 <div id="gate" hidden></div>
 <script src="supabase.js"></script>
-<script src="sync.js?v=20270102111849"></script>
-<script src="app.js?v=20270102111849"></script>
+<script src="sync.js?v=20270102112347"></script>
+<script src="app.js?v=20270102112347"></script>
 </body></html>

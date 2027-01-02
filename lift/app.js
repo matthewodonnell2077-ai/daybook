@@ -18,7 +18,7 @@ const GR={Presses:['bench','ohp','incline','hammer','sachest','sashoulder','satr
 const ME={shoulders:'Shoulders',bicep:'Bicep',waist:'Waist',hips:'Hips'};
 const LS={get(k){try{return JSON.parse(localStorage.getItem('ll_'+k))}catch{return null}},set(k,v){try{localStorage.setItem('ll_'+k,JSON.stringify(v))}catch{}}};
 let db=null,prog=LS.get('prog'),hist=[],sess=[],meas=[],hdocs={},H={},tab='train',draft=LS.get('draft'),sel=null,nexts=null,shown=12,tEnd=0,tInt,beeped=true,ac;
-let feed=LS.get('feed')||{},lift='bench',lmode='e1',hgrp='body',hmet='sleep',hrange=90,grp='Presses',cmet=null,started={};
+let feed=LS.get('feed')||{},signals=LS.get('sig')||[],lift='bench',lmode='e1',hgrp='body',hmet='sleep',hrange=90,grp='Presses',cmet=null,started={};
 const all=()=>[...hist,...sess].sort((a,b)=>a.date<b.date?1:a.date>b.date?-1:(b.saved||0)-(a.saved||0));
 const say=(t,keep)=>{$('msg').hidden=!t;$('msg').textContent=t||'';clearTimeout(say.t);if(t&&!keep)say.t=setTimeout(()=>$('msg').hidden=true,6000)};
 const defs=()=>{const o={};if(prog)for(const d of prog.order)for(const e of prog.days[d])o[e.k]=e;return o};
@@ -194,18 +194,23 @@ $('imp').onclick=async()=>{if(!db){say('Not connected yet, try again shortly');r
 
 /* ---- compare ---- */
 function score(s,g){const v=s.ex.filter(e=>(g==='Everything'||groupOf(e.k,e)===g)&&e.t&&e.sets.length).map(e=>{const R=e.tr||Array(e.t[0]).fill(e.t[1]);return R.reduce((a,q,i)=>a+Math.min(e.sets[i]?.[1]||0,q),0)/R.reduce((a,q)=>a+q,0)});return v.length?mean(v)*100:null}
+/* How strong a correlation has to be, given how many things were checked (5% chance across the whole set) */
+const bar=n=>{const q=Math.sqrt(-2*Math.log(.025/Math.max(1,n)));return q-(2.515517+.802853*q+.010328*q*q)/(1+1.432788*q+.189269*q*q+.001308*q*q*q)};
 const corr=P=>{const a=mean(P.map(p=>p.x)),b=mean(P.map(p=>p.y));let n=0,c=0,d=0;for(const p of P){n+=(p.x-a)*(p.y-b);c+=(p.x-a)**2;d+=(p.y-b)**2}return c&&d?n/Math.sqrt(c*d):0};
 function compare(){
  chips('cg',Object.keys(GR).map(k=>[k,k]),grp);const S=all().filter(s=>s.day!=='Test').reverse(),ds=[...new Set(all().map(s=>s.date))].sort(),F=[];
- const addF=(k,n,say,u,d,get)=>{const P=[];for(const s of S){const y=score(s,grp),x=get(s);if(y!=null&&x!=null)P.push({x,y,t:`${fd(s.date)}: ${nf(x,d)}${u?' '+u:''}, ${nf(y)}% of reps`})}if(P.length<6)return;const o=P.map(p=>p.x).sort((a,b)=>a-b),med=o[Math.floor(o.length/2)],hi=P.filter(p=>p.x>=med),lo=P.filter(p=>p.x<med);if(hi.length<3||lo.length<3)return;const r=corr(P);F.push({k,n,say,u,d,P,med,hi,lo,r,sig:P.length>=12&&Math.abs(r)>2.7/Math.sqrt(P.length)})};
+ const addF=(k,n,say,u,d,get)=>{const P=[];for(const s of S){const y=score(s,grp),x=get(s);if(y!=null&&x!=null)P.push({x,y,t:`${fd(s.date)}: ${get.yes?(x?'Yes':'No'):nf(x,d)+(u?' '+u:'')}, ${nf(y)}% of reps`})}if(P.length<6)return;const o=P.map(p=>p.x).sort((a,b)=>a-b),mid=o[Math.floor(o.length/2)],med=get.yes?1:mid>o[0]?mid:o.find(x=>x>o[0]),hi=P.filter(p=>p.x>=med),lo=P.filter(p=>p.x<med),few=get.yes?8:3;if(hi.length<few||lo.length<few)return;const r=corr(P);F.push({k,n,say,u,d,P,med,hi,lo,r,yes:get.yes})};
  for(const k in M)if(M[k].lag!=null)addF(k,M[k].n,M[k].say,M[k].u,M[k].d||0,s=>H[add(s.date,-M[k].lag)]?.[k]);
  addF('gap','Days since last session','','days',0,s=>{const i=ds.indexOf(s.date);return i>0?Math.min(14,gap(ds[i-1],s.date)):null});
+ const mark=a=>{for(const f of a)f.sig=f.P.length>=12&&Math.abs(f.r)*Math.sqrt(f.P.length)>bar(a.length)};mark(F);
+ /* background signals: judged as their own set, and only shown when one clears the bar */
+ const V=F.splice(0);for(const g of signals){const get=s=>g.v[s.date]??null;get.yes=g.y;addF('x_'+g.k,g.n,'',g.u,0,get)}mark(F);const X=F.filter(f=>f.sig);F.length=0;F.push(...V,...X);
  if(!F.length){const n=S.filter(s=>score(s,grp)!=null).length,g=grp==='Everything'?'':grp.toLowerCase()+' ';$('cfind').textContent=n<6?`Not enough ${g}sessions yet`:'Not enough health readings yet';$('csay').textContent=n<6?`You have ${n} with target reps to score. It needs at least 6.`:`You have ${n} ${g}sessions, but it needs at least 6 with a health reading from the day before.`;$('cl').innerHTML='';$('ct').textContent='';$('cch').innerHTML='';$('cch')._o=null;return}
  /* links first, strongest at the top, then the rest */F.sort((a,b)=>b.sig-a.sig||Math.abs(b.r)-Math.abs(a.r));const t=F[0];if(!F.some(f=>f.k===cmet))cmet=t.k;const sg=F.filter(f=>f.sig);
  $('cfind').textContent=sg.length?`${t.n} shows the strongest link, ${t.r>0?'more':'less'} went with more reps`:'Nothing clearly links to your reps yet';
- $('csay').textContent=sg.length?`Checked ${F.length} measures. With that many, one can look linked by chance, so treat it as something to watch.`:`Checked ${F.length} measures. Any gaps below are small enough to be chance.`;
- $('cl').innerHTML=F.map((f,i)=>{const hd=sg.length&&(i===0||i===sg.length)?`<h3 style="margin:22px 0 2px">${i===0?(sg.length>1?'Possible links':'Possible link'):'No clear link'}</h3>`:'';const a=mean(f.hi.map(p=>p.y)),b=mean(f.lo.map(p=>p.y)),l=nf(f.med,f.d)+(f.u?' '+f.u:'');return hd+`<button class="cmp" data-k="${f.k}" aria-pressed="${f.k===cmet}"><strong>${esc(f.n)}</strong> <span class="m">${esc(f.say)}${f.say?'. ':''}${f.P.length} sessions${sg.length?'':'. No clear link'}</span><span class="bar"><span>${esc(l)} or more</span><i style="width:${a}%"></i><b>${nf(a)}%</b></span><span class="bar"><span>Under ${esc(l)}</span><i class="lo" style="width:${b}%"></i><b>${nf(b)}%</b></span></button>`}).join('');
- const c=F.find(f=>f.k===cmet);$('ct').textContent=c.n+' against share of reps hit';chart($('cch'),{pts:c.P,y:[0,100],label:$('ct').textContent,fx:x=>nf(x,c.d)+(c.u?' '+c.u:'')});
+ $('csay').textContent=sg.length?`With this many measures checked, one can still look linked by chance, so treat it as something to watch.`:`Any gaps below are small enough to be chance.`;
+ $('cl').innerHTML=F.map((f,i)=>{const hd=sg.length&&(i===0||i===sg.length)?`<h3 style="margin:22px 0 2px">${i===0?(sg.length>1?'Possible links':'Possible link'):'No clear link'}</h3>`:'';const a=mean(f.hi.map(p=>p.y)),b=mean(f.lo.map(p=>p.y)),l=nf(f.med,f.d)+(f.u?' '+f.u:''),up=f.yes?'Yes':esc(l)+' or more',dn=f.yes?'No':'Under '+esc(l);return hd+`<button class="cmp" data-k="${f.k}" aria-pressed="${f.k===cmet}"><strong>${esc(f.n)}</strong> <span class="m">${esc(f.say)}${f.say?'. ':''}${f.P.length} sessions${sg.length?'':'. No clear link'}</span><span class="bar"><span>${up}</span><i style="width:${a}%"></i><b>${nf(a)}%</b></span><span class="bar"><span>${dn}</span><i class="lo" style="width:${b}%"></i><b>${nf(b)}%</b></span></button>`}).join('');
+ const c=F.find(f=>f.k===cmet);$('ct').textContent=c.n+' against share of reps hit';chart($('cch'),{pts:c.P,y:[0,100],label:$('ct').textContent,fx:x=>c.yes?(x?'Yes':'No'):nf(x,c.d)+(c.u?' '+c.u:'')});
 }
 $('cg').onclick=e=>{if(e.target.dataset.k){grp=e.target.dataset.k;cmet=null;compare()}};$('cl').onclick=e=>{const b=e.target.closest('[data-k]');if(b){cmet=b.dataset.k;compare()}};
 
@@ -219,11 +224,12 @@ let busy=false;async function sync(){if(busy)return;busy=true;$('sync').disabled
   feed=f;LS.set('feed',f);build();const d=new Date(up.replace(' ','T').replace(/([+-]\d\d)$/,'$1:00'));note(up&&!isNaN(d)?'Synced. Last upload '+d.toLocaleString('en-AU',{weekday:'short',day:'numeric',month:'short',hour:'numeric',minute:'2-digit'}):'Synced. Nothing uploaded yet');if(tab!=='train')draw()}
  catch(x){note(x?.code==='none'?'Automatic sync is not available in this view':/approval|consent|denied|cancel/.test(x?.code||'')?'Allow Supabase to sync, then tap Sync':'Could not sync. Tap Sync to try again')}
  busy=false;$('sync').disabled=false}
-$('sync').onclick=sync;
+$('sync').onclick=()=>{sync();pullSignals()};
+let sigFor='';async function pullSignals(){if(!window.liftSignals)return;const d=[...new Set(all().filter(s=>s.day!=='Test').map(s=>s.date))].sort();if(!d.length||sigFor===d.join())return;try{const a=await window.liftSignals(d);if(!Array.isArray(a))return;sigFor=d.join();signals=a;LS.set('sig',a);if(tab==='compare')compare()}catch{}}
 
 /* ---- shell ---- */
 const TABS={train:'Train',lifts:'Lifts',health:'Health',compare:'Compare'};
-const draw=()=>{head();if(tab==='train'){if(!$('rev').hidden)return;train()}if(tab==='lifts')lifts();if(tab==='health')health();if(tab==='compare')compare()};
+const draw=()=>{head();if(tab==='train'){if(!$('rev').hidden)return;train()}if(tab==='lifts')lifts();if(tab==='health')health();if(tab==='compare'){compare();pullSignals()}};
 function go(t){tab=TABS[t]?t:'train';document.querySelectorAll('[data-tab]').forEach(e=>e.hidden=e.id!==tab);chips('nav',Object.entries(TABS),tab);draw();scrollTo(0,0)}
 $('nav').onclick=e=>{if(e.target.dataset.k)go(e.target.dataset.k)};
 const rows=s=>s.docs.map(d=>({...d.data(),id:d.id}));

@@ -751,12 +751,53 @@ function trendRows() {
       const big = m.k === 'pct' ? Math.abs(a.val - b.val) >= 5 : m.k === 'sleep' ? Math.abs(a.val - b.val) >= 15 : b.val ? Math.abs(a.val / b.val - 1) >= 0.1 : a.val > 0;
       if (big && Math.abs(z) >= 2 && (!best || Math.abs(z) > Math.abs(best.z))) best = { s, z, x: a.val, y: b.val };
     }
-    if (best) rows.push({ n: m.n, u: m.u, x: best.x, y: best.y, dir: Math.sign(best.x - best.y), weeks: best.s, p: m.k === 'pct' });
-    else { const a = stats(m, W.slice(0, 12)), b = stats(m, W.slice(12, 52)); if (a.val != null) rows.push({ n: m.n, u: m.u, x: a.val, y: b.val ?? a.val, dir: 0, weeks: 12, p: m.k === 'pct' });
+    const ctx = { m, W, stats, LN };
+    if (best) rows.push({ ctx, n: m.n, u: m.u, x: best.x, y: best.y, dir: Math.sign(best.x - best.y), weeks: best.s, p: m.k === 'pct' });
+    else { const a = stats(m, W.slice(0, 12)), b = stats(m, W.slice(12, 52)); if (a.val != null) rows.push({ ctx, n: m.n, u: m.u, x: a.val, y: b.val ?? a.val, dir: 0, weeks: 12, p: m.k === 'pct' });
       /* locks come in bursts: with no locked nights lately, show the past year instead of nothing */
-      else if (m.k === 'sleep') { const y = stats(m, W.slice(0, 52)); if (y.val != null) rows.push({ n: m.n, u: m.u, x: y.val, y: y.val, dir: 0, weeks: 52, p: false, note: `Too few ${label('timer').toLowerCase()} nights in the last 12 weeks to compare. Average over the past year.` }); } }
+      else if (m.k === 'sleep') { const y = stats(m, W.slice(0, 52)); if (y.val != null) rows.push({ ctx, n: m.n, u: m.u, x: y.val, y: y.val, dir: 0, weeks: 52, p: false, note: `Too few ${label('timer').toLowerCase()} nights in the last 12 weeks to compare. Average over the past year.` }); } }
   }
   return rows;
+}
+/* ---------- one trend, in detail ----------
+   The weekly history for the past year with the two averages drawn over it (the way the Health app shows a trend),
+   then the numbers behind it, month by month and year by year. */
+function trendView(row) {
+  const { m, W, stats, LN } = row.ctx, D = 864e5, first = S.timers.length ? Math.min(...S.timers.map(x => +new Date(x.started_at))) : Infinity;
+  /* any span of days as one "week-like" bucket; rates and hours come out per week so every row reads in the same unit */
+  const span = (a, b) => { const days = gap(a, b) + 1, d = overlap(a, b); return { start: a, end: b, d: m.k === 'rate' ? d : Math.max(d, 4), es: d ? between(a, b) : [], hrs: timerHours(Math.max(startOf(a), first), startOf(b) + D) / days * 7, sl: LN.filter(n => n.night >= a && n.night <= b).map(n => n.asleep) }; };
+  const one = w => { if (m.k === 'rate' && w.d > 0 && w.d < 4) return sum(w.es.map(m.w)) / w.d * 7; const s = stats(m, [w]); return m.k === 'avg' || m.k === 'pct' ? (s.n ? s.val : null) : s.val; };
+  const weeks = W.slice(0, 52).map(w => ({ w, v: one(w) })).reverse(), vals = weeks.map(x => x.v).filter(v => v != null);
+  const num = v => v == null ? '–' : row.u(v).split(' ')[0], unit = row.u(row.x).split(' ').slice(1).join(' ');
+  /* chart: 52 weekly bars, recent ones in colour, both averages as lines */
+  const Wd = 340, Hd = 170, top = Math.max(...vals, row.x, row.y, 0) * 1.12 || 1, bw = Wd / 52, yv = v => Hd - (v / top) * Hd, cut = 52 - row.weeks;
+  const bars = weeks.map((x, i) => x.v == null ? '' : `<rect x="${(i * bw + 1).toFixed(1)}" y="${yv(x.v).toFixed(1)}" width="${(bw - 2).toFixed(1)}" height="${(Hd - yv(x.v)).toFixed(1)}" rx="1.5" fill="${i >= cut ? 'var(--trc)' : '#3a3a40'}"/>`).join('');
+  const line = (a, b, v, col) => `<line x1="${a * bw}" x2="${b * bw}" y1="${yv(v).toFixed(1)}" y2="${yv(v).toFixed(1)}" stroke="${col}" stroke-width="3" stroke-linecap="round"/>`;
+  const chart = h('div.tchart'); chart.innerHTML = `<svg viewBox="0 0 ${Wd} ${Hd + 22}" role="img" aria-label="Weekly ${row.n.toLowerCase()} over the past year">${bars}${row.weeks < 52 ? line(0, cut, row.y, '#8e8e96') : ''}${line(Math.min(cut, 51), 52, row.x, '#fff')}
+    <text x="${row.weeks >= 8 ? cut * bw + 2 : Wd}" y="${Math.max(12, yv(row.x) - 7).toFixed(1)}" text-anchor="${row.weeks >= 8 ? 'start' : 'end'}" class="lv">${num(row.x)}</text>${row.weeks < 52 && Math.abs(yv(row.y) - yv(row.x)) > 16 ? `<text x="0" y="${Math.max(12, yv(row.y) - 7).toFixed(1)}" class="lv dimv">${num(row.y)}</text>` : ''}
+    <text x="0" y="${Hd + 18}" class="ax">${showDay(weeks[0].w.start, { month: 'short', year: 'numeric' })}</text><text x="${Wd}" y="${Hd + 18}" text-anchor="end" class="ax">This week</text></svg>`;
+  /* the numbers */
+  const best = weeks.filter(x => x.v != null).sort((a, b) => b.v - a.v)[0], last4 = weeks.slice(-4).reverse();
+  const months = [...Array(12)].map((_, i) => { const d = new Date(today() + 'T12:00:00Z'); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() - i); const a = d.toISOString().slice(0, 10), e = new Date(d); e.setUTCMonth(e.getUTCMonth() + 1); e.setUTCDate(0); const b = [e.toISOString().slice(0, 10), today()].sort()[0];
+    return { name: i ? showDay(a, { month: 'short', year: 'numeric' }) : `${showDay(a, { month: 'short' })}, so far`, v: one(span(a, b)) }; });
+  const y0 = +today().slice(0, 4), years = [y0, y0 - 1, y0 - 2, y0 - 3].map(y => ({ y, v: one(span(`${y}-01-01`, [`${y}-12-31`, today()].sort()[0])) })).filter(x => x.v != null);
+  const mTop = Math.max(...months.map(x => x.v || 0), 1e-9), pct = row.y ? Math.round((row.x / row.y - 1) * 100) : null;
+  const kv2 = (a, b, c) => h('div.kv', null, h('span', null, a), h('span', null, h('b', null, b), c ? h('span.dim', null, ` ${c}`) : null));
+  const said = row.note || (row.dir ? `${row.dir > 0 ? 'Up' : 'Down'} over the last ${plural(row.weeks, 'week')}: ${row.u(row.x)}, from ${row.u(row.y)} in the ${plural(52 - row.weeks, 'week')} before.` : `No clear change over the past year. The last 12 weeks averaged ${row.u(row.x)}${row.y !== row.x ? `, against ${row.u(row.y)} before` : ''}.`);
+  sheet(row.n, [
+    h('div.tview', null,
+      h('div.tbig', null, h('strong', null, num(row.x)), h('span.dim', null, ` ${unit}`), row.dir ? h('span.tchip', null, arrow(row.dir), pct != null && !row.p ? ` ${pct > 0 ? '+' : ''}${pct}%` : ` ${row.x > row.y ? '+' : ''}${Math.round(row.x - row.y)} points`) : null),
+      h('p.dim', { style: 'margin:4px 0 14px' }, said), chart,
+      h('div.tleg', null, h('span', null, h('i', { style: 'background:var(--trc)' }), row.weeks < 52 ? `Last ${plural(row.weeks, 'week')}` : 'Past year'), row.weeks < 52 ? h('span', null, h('i', { style: 'background:#3a3a40' }), 'Before that') : null)),
+    h('h2', null, 'The numbers'), h('div.list.tnum', null,
+      kv2(row.weeks < 52 ? `Last ${plural(row.weeks, 'week')}` : 'Past year', num(row.x), unit), row.weeks < 52 ? kv2(`${plural(52 - row.weeks, 'week')} before`, num(row.y), unit) : null,
+      best ? kv2('Best week', num(best.v), `week of ${showDay(best.w.start, { day: 'numeric', month: 'short' })}`) : null,
+      ...last4.map((x, i) => kv2(i ? `${i + 1} weeks ago` : 'This week', num(x.v), x.v == null ? (m.k === 'sleep' ? `no ${label('timer').toLowerCase()} nights` : m.k === 'timer' ? '' : 'not enough logged') : ''))),
+    h('h2', null, 'By month'), h('div.list.mbl', null, months.map(x => h('div.mrow', null, h('span', null, x.name), h('span.mbar', null, h('i', { style: `width:${x.v ? Math.max(2, 100 * x.v / mTop) : 0}%` })), h('b', null, num(x.v))))),
+    years.length > 1 ? [h('h2', null, 'By year'), h('div.list', null, years.map(x => kv2(String(x.y), num(x.v), x.y === y0 ? `${unit}, so far` : unit)))] : null,
+    h('p.dim.small', { style: 'margin:18px 4px 0' }, `${m.k === 'pct' ? 'Shares count logged sessions.' : m.k === 'avg' ? 'Averages count sessions with a length.' : m.k === 'sleep' ? `Sleep counts nights when a lock covered the middle of the night, from Apple Health.` : m.k === 'timer' ? 'Hours are per week, from the first lock on record.' : 'Weekly figures count logged days only.'} A trend needs a clear, lasting change, not just a good or bad week.`)
+  ], closeSheet, closeSheet, 'Done');
+  S.sheet.style.setProperty('--trc', m.k === 'timer' || m.k === 'sleep' ? '#46d3bd' : '#ff4f7b'); /* the app's data colours; up and down are not good or bad */
 }
 const arrow = d => d ? svg(d > 0 ? 'M12 19V5M6 11l6-6 6 6' : 'M12 5v14M6 13l6 6 6-6') : null;
 /* running totals through each year, one line a year */
@@ -815,7 +856,7 @@ function headed() {
   return out;
 }
 function trendsPage() {
-  const rows = trendRows(), y = today().slice(0, 4), grp = (t, rs) => rs.length ? [h('h2', null, t), h('div.card.trs', null, rs.map(m => h('div.tr', null, h('b', null, m.n), h('div.v', null, h('strong', null, m.u(m.x).split(' ')[0]), h('span.dim', null, m.u(m.x).split(' ').slice(1).join(' ')), arrow(m.dir)), h('div.cmp' + (m.n === label('timer') ? '.t' : ''), { 'aria-hidden': 'true' }, h('i', { style: `width:${100 * m.x / Math.max(m.x, m.y, 1e-9)}%` }), h('i.w', { style: `width:${100 * m.y / Math.max(m.x, m.y, 1e-9)}%` })), h('div.dim.small', null, m.note || (m.dir ? `${m.dir > 0 ? 'Up' : 'Down'} over the last ${m.weeks} weeks, from ${m.u(m.y)} in the rest of the year.` : `No clear change over the past year. Last 12 weeks against the rest of the year, which was ${m.u(m.y)}.`)))))] : null, pj = headed();
+  const rows = trendRows(), y = today().slice(0, 4), grp = (t, rs) => rs.length ? [h('h2', null, t), h('div.card.trs', null, rs.map(m => h('button.tr.trb', { onclick: () => trendView(m) }, h('b', null, m.n), h('div.v', null, h('strong', null, m.u(m.x).split(' ')[0]), h('span.dim', null, m.u(m.x).split(' ').slice(1).join(' ')), arrow(m.dir)), h('div.cmp' + (m.n === label('timer') ? '.t' : ''), { 'aria-hidden': 'true' }, h('i', { style: `width:${100 * m.x / Math.max(m.x, m.y, 1e-9)}%` }), h('i.w', { style: `width:${100 * m.y / Math.max(m.x, m.y, 1e-9)}%` })), h('div.dim.small', null, m.note || (m.dir ? `${m.dir > 0 ? 'Up' : 'Down'} over the last ${m.weeks} weeks, from ${m.u(m.y)} in the rest of the year.` : `No clear change over the past year. Last 12 weeks against the rest of the year, which was ${m.u(m.y)}.`)))))] : null, pj = headed();
   return h('main.page', null, h('div.top', null, h('h1', null, 'Trends')), h('p.dim', { style: 'margin:-10px 4px 0' }, 'Each one shows how long it has been heading that way, the way the Health app does it.'),
     rows.length ? [grp('Going up', rows.filter(m => m.dir > 0)), grp('Going down', rows.filter(m => m.dir < 0)), grp('Steady', rows.filter(m => !m.dir))] : h('p.card', null, 'Trends show once there are a few months logged.'),
     pj.length ? [h('h2', null, `Where ${y} is heading`), h('div.card.trs', null, pj)] : null,

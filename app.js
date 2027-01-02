@@ -353,12 +353,12 @@ function lockRecords() {
   const lockItems = f => gs.map(g => ({ v: f(g), t: g.a, end: g.b, when: when(g), g })).filter(x => x.v > 0);
   const hrs = v => `${Math.round(v).toLocaleString()}h`;
   const defs = [
-    { k: 'long', n: `Longest time ${L}`, items: lockItems(g => g.on / 36e5), f: v => durText(v * 36e5), card: v => `${durText(v * 36e5)} ${L}` },
-    { k: 'her', n: `Most ${c} for ${them} in one lock`, items: lockItems(g => sum(inLock(g).map(e => e.count_b || 0))), f: v => `${v} ${c}`, card: v => `${v} ${c} for ${them} while ${label('me')} stayed ${L}` },
-    { k: 'add', n: 'Most time added to one lock', items: lockItems(g => sum(g.ts.flatMap(t => (t.added || []).map(a => a.hours)))), f: v => daysText(v), card: v => `${daysText(v)} added to one lock` },
-    { k: 'wk', n: `Most hours ${L} in a week`, items: weeks, f: hrs, card: v => `${hrs(v)} ${L} in a week` },
-    { k: 'mo', n: `Most hours ${L} in a month`, items: months, f: hrs, card: v => `${hrs(v)} ${L} in a month` },
-    { k: 'yr', n: `Most hours ${L} in a year`, items: years, f: hrs, card: v => `${hrs(v)} ${L} in a year` }];
+    { k: 'long', m: 'Longest lock', sc: 'lock', n: `Longest time ${L}`, items: lockItems(g => g.on / 36e5), f: v => durText(v * 36e5), card: v => `${durText(v * 36e5)} ${L}` },
+    { k: 'her', m: `${them}'s ${c}`, sc: 'One lock', n: `Most ${c} for ${them} in one lock`, items: lockItems(g => sum(inLock(g).map(e => e.count_b || 0))), f: v => `${v} ${c}`, card: v => `${v} ${c} for ${them} while ${label('me')} stayed ${L}` },
+    { k: 'add', m: 'Time added', sc: 'One lock', n: 'Most time added to one lock', items: lockItems(g => sum(g.ts.flatMap(t => (t.added || []).map(a => a.hours)))), f: v => daysText(v), card: v => `${daysText(v)} added to one lock` },
+    { k: 'wk', m: `Hours ${L}`, sc: 'In a week', n: `Most hours ${L} in a week`, items: weeks, f: hrs, card: v => `${hrs(v)} ${L} in a week` },
+    { k: 'mo', m: `Hours ${L}`, sc: 'In a month', n: `Most hours ${L} in a month`, items: months, f: hrs, card: v => `${hrs(v)} ${L} in a month` },
+    { k: 'yr', m: `Hours ${L}`, sc: 'In a year', n: `Most hours ${L} in a year`, items: years, f: hrs, card: v => `${hrs(v)} ${L} in a year` }];
   const out = defs.map(r => { const top = [...r.items].sort((a, b) => b.v - a.v || a.t - b.t).slice(0, 3), g0 = top[0], before = g0 ? r.items.filter(x => x.t < g0.t) : [];
     return { ...r, top, prev: before.length ? Math.max(...before.map(x => x.v)) : null }; }).filter(r => r.top.length);
   lrCache = { key, out }; return out;
@@ -902,17 +902,91 @@ async function sharePos(p) {
   return shareCard({ pic: picUrl(p), kicker, title: p.name, body: p.about, file: p.name });
 }
 /* a picture card to send from the share sheet: optional picture (or an emoji), a coloured line, a big title and a few lines of text */
-async function drawCard({ pic, emoji, kicker, title, body, lines }) {
+/* ---------- the records card (shared with Jemma, so it gets the most care) ----------
+   Four layouts, chosen by how many medals the session holds, each sized to its content so there is never empty space:
+   1 = an award: one drawn medal, one huge number, before/after;  2-3 = stacked panels;  4-6 = tiles (an odd count gives the top record a wide tile);
+   7+ = a medal tally and a leaderboard. Medals are drawn, not emoji, so they look the same everywhere. */
+const CARD_TONES = [
+  { disc: ['#fff4c2', '#ffcf4d', '#d99a1f', '#9c6510'], ink: '#7a4d08', ribbon: ['#ff4f7b', '#c93a60'], tint: '#ffc23d' },
+  { disc: ['#ffffff', '#e3e6ee', '#aab0bd', '#6f7684'], ink: '#4f5563', ribbon: ['#7fb2ff', '#5284cc'], tint: '#d4d8e2' },
+  { disc: ['#ffe0c4', '#e6a06a', '#b96a35', '#7c4019'], ink: '#62300f', ribbon: ['#46d3bd', '#2b9a89'], tint: '#e59a68' }];
+function drawMedal(x, cx, cy, r, place, NUM) {
+  const t = CARD_TONES[place], poly = (pts, col) => { x.fillStyle = col; x.beginPath(); pts.forEach(([a, b], i) => i ? x.lineTo(cx + a * r, cy + b * r) : x.moveTo(cx + a * r, cy + b * r)); x.closePath(); x.fill(); };
+  poly([[-0.66, -1.78], [-0.16, -1.78], [0.16, -0.62], [-0.34, -0.62]], t.ribbon[0]);
+  poly([[0.66, -1.78], [0.16, -1.78], [-0.16, -0.62], [0.34, -0.62]], t.ribbon[1]);
+  x.save(); x.shadowColor = 'rgba(0,0,0,.55)'; x.shadowBlur = r * .35; x.shadowOffsetY = r * .12;
+  const g = x.createRadialGradient(cx - r * .38, cy - r * .42, r * .05, cx, cy, r * 1.05); t.disc.forEach((col, i) => g.addColorStop(i / (t.disc.length - 1), col));
+  x.fillStyle = g; x.beginPath(); x.arc(cx, cy, r, 0, Math.PI * 2); x.fill(); x.restore();
+  x.lineWidth = r * .06; x.strokeStyle = 'rgba(0,0,0,.16)'; x.beginPath(); x.arc(cx, cy, r * .76, 0, Math.PI * 2); x.stroke();
+  x.strokeStyle = 'rgba(255,255,255,.45)'; x.lineWidth = r * .025; x.beginPath(); x.arc(cx, cy - r * .02, r * .8, Math.PI * 1.05, Math.PI * 1.75); x.stroke();
+  x.textAlign = 'center'; x.textBaseline = 'middle'; x.font = `800 ${Math.round(r * .95)}px ${NUM}`;
+  x.fillStyle = 'rgba(255,255,255,.5)'; x.fillText(String(place + 1), cx, cy + r * .06 + 2); x.fillStyle = t.ink; x.fillText(String(place + 1), cx, cy + r * .06);
+  x.textAlign = 'left'; x.textBaseline = 'alphabetic';
+}
+function drawRecords(c, x, F, { kicker, title, items }) {
+  const W = 1080, P = 96, n = items.length, NUM = 'ui-rounded, "SF Pro Rounded", -apple-system, system-ui, sans-serif', DIM = 'rgba(235,235,245,.6)', FAINT = 'rgba(235,235,245,.38)';
+  const font = (w, px, fam) => { x.font = `${w} ${px}px ${fam || F}`; };
+  const fit = (t, w, px, max, fam) => { font(w, px, fam); const m = x.measureText(t).width; return m > max ? Math.floor(px * max / m) : px; };
+  const text = (t, X, Y, w, px, col, o = {}) => { const p = o.max ? fit(t, w, px, o.max, o.fam) : px; font(w, p, o.fam); x.fillStyle = col; x.textAlign = o.align || 'left'; x.fillText(t, X, Y); const wd = x.measureText(t).width; x.textAlign = 'left'; return { p, wd }; };
+  const clip = (t, w, px, max) => { font(w, px); if (x.measureText(t).width <= max) return t; while (t.length > 4 && x.measureText(t + '…').width > max) t = t.slice(0, -1); return t.trimEnd() + '…'; };
+  const rr = (X, Y, w, hh, r) => { x.beginPath(); x.roundRect(X, Y, w, hh, r); };
+  const panel = (X, Y, w, hh, r, tone) => { rr(X, Y, w, hh, r); const g = x.createLinearGradient(X, Y, X, Y + hh); g.addColorStop(0, '#19191c'); g.addColorStop(1, '#111113'); x.fillStyle = g; x.fill();
+    x.lineWidth = 2; x.strokeStyle = 'rgba(255,255,255,.07)'; x.stroke(); if (tone) { x.save(); rr(X, Y, w, hh, r); x.clip(); const gl = x.createRadialGradient(X, Y, 0, X, Y, w * .7); gl.addColorStop(0, tone + '2e'); gl.addColorStop(1, tone + '00'); x.fillStyle = gl; x.fillRect(X, Y, w, hh); x.restore(); } };
+  const bars = (X, Y, w, a, b, la, lb, tone) => { const top = Math.max(a, b); [[a, la, tone], [b, lb, '#3b3b42']].forEach(([v, lab, col], k) => { const y = Y + k * 92; rr(X, y, w, 26, 13); x.fillStyle = '#212125'; x.fill(); rr(X, y, Math.max(26, w * v / top), 26, 13); x.fillStyle = col; x.fill(); text(lab, X, y + 66, 500, 32, DIM); }); };
+  const best = items.reduce((m, i) => Math.min(m, i.place), 2), tone = CARD_TONES[best].tint, golds = items.filter(i => !i.place).length;
+  const start = hh => { c.height = Math.round(hh); x.textBaseline = 'alphabetic'; x.fillStyle = '#000'; x.fillRect(0, 0, W, hh);
+    const g = x.createRadialGradient(W * .78, -60, 0, W * .78, -60, 1000); g.addColorStop(0, tone + '40'); g.addColorStop(1, tone + '00'); x.fillStyle = g; x.fillRect(0, 0, W, hh);
+    const g2 = x.createRadialGradient(0, hh, 0, 0, hh, 900); g2.addColorStop(0, '#ff4f7b1a'); g2.addColorStop(1, '#ff4f7b00'); x.fillStyle = g2; x.fillRect(0, 0, W, hh); };
+  const foot = hh => { x.lineWidth = 5; x.strokeStyle = '#ff4f7b'; x.beginPath(); x.arc(P + 14, hh - 70, 13, -Math.PI / 2, Math.PI * 1.4); x.stroke(); text('Daybook', P + 42, hh - 59, 600, 30, FAINT); };
+  const head = () => { text(kicker, P, 150, 600, 40, '#ff4f7b'); text(title, P, 236, 800, 80, '#fff', { max: W - 2 * P }); };
+  const val = i => i.unit ? `${i.num} ${i.unit}` : i.num;
+
+  if (n === 1) { /* the award */
+    const i = items[0], H = 1350 - (i.unit ? 0 : 62) - (i.cmpText ? 0 : 96); start(H);
+    const g = x.createRadialGradient(W / 2, 360, 0, W / 2, 360, 420); g.addColorStop(0, CARD_TONES[i.place].tint + '55'); g.addColorStop(1, CARD_TONES[i.place].tint + '00'); x.fillStyle = g; x.fillRect(0, 0, W, 800);
+    drawMedal(x, W / 2, 400, 150, i.place, NUM);
+    text(kicker, W / 2, 650, 600, 40, '#ff4f7b', { align: 'center' });
+    text(i.num, W / 2, 900, 800, 270, '#fff', { align: 'center', max: W - 2 * P, fam: NUM });
+    if (i.unit) text(i.unit, W / 2, 980, 700, 58, CARD_TONES[i.place].tint, { align: 'center', max: W - 2 * P });
+    text(i.scope ? `${i.metric} · ${i.scope}` : i.metric, W / 2, i.unit ? 1052 : 990, 600, 40, '#fff', { align: 'center', max: W - 2 * P });
+    text(title, W / 2, i.unit ? 1104 : 1042, 400, 32, DIM, { align: 'center' });
+    if (i.cmpText) { font(500, 32); const tw = x.measureText(i.cmpText).width + 64, y = i.unit ? 1150 : 1090; rr(W / 2 - tw / 2, y, tw, 62, 31); x.lineWidth = 2; x.strokeStyle = 'rgba(255,255,255,.16)'; x.stroke(); text(i.cmpText, W / 2, y + 42, 500, 32, DIM, { align: 'center' }); }
+    foot(H); return c;
+  }
+  if (n <= 3) { /* stacked panels */
+    const ph = 236, gap = 22, top = 300, H = top + n * ph + (n - 1) * gap + 150; start(H); head();
+    items.forEach((i, k) => { const Y = top + k * (ph + gap), X = P - 36, w = W - 2 * P + 72, t = CARD_TONES[i.place], x0 = P + 150;
+      panel(X, Y, w, ph, 40, t.tint); drawMedal(x, P + 52, Y + ph / 2 + 30, 56, i.place, NUM);
+      const a = text(i.num, x0, Y + 112, 800, 100, '#fff', { max: w - 230, fam: NUM });
+      if (i.unit) text(i.unit, x0 + a.wd + 16, Y + 112, 700, 42, t.tint, { max: X + w - 40 - (x0 + a.wd + 16) });
+      text(clip(`${i.metric} · ${i.scope}`, 600, 36, X + w - 40 - x0), x0, Y + 164, 600, 36, '#fff');
+      if (i.cmpText) text(clip(i.cmpText, 400, 30, X + w - 40 - x0), x0, Y + 206, 400, 30, DIM); });
+    foot(H); return c;
+  }
+  if (n <= 6) { /* tiles; an odd count gives the top record a wide tile with a before/after bar */
+    const gap = 22, X0 = P - 36, tw = (W - 2 * X0 - gap) / 2, th = 326, top = 300, wide = n % 2, rows = wide + (n - wide) / 2, H = top + rows * th + (rows - 1) * gap + 150; start(H); head();
+    items.forEach((i, k) => { const full = wide && k === 0, j = wide ? k - 1 : k, X = full ? X0 : X0 + (j % 2) * (tw + gap), Y = top + (full ? 0 : Math.floor(j / 2) + wide) * (th + gap), w = full ? W - 2 * X0 : tw, t = CARD_TONES[i.place], half = full ? w / 2 - 40 : w - 64;
+      panel(X, Y, w, th, 38, t.tint); drawMedal(x, X + 66, Y + 96, 34, i.place, NUM);
+      const a = text(i.num, X + 32, Y + 222, 800, 92, '#fff', { max: half - (i.unit ? 90 : 0), fam: NUM });
+      if (i.unit) text(i.unit, X + 44 + a.wd, Y + 222, 700, 34, t.tint, { max: half - a.wd - 12 });
+      text(clip(i.metric, 600, 30, half), X + 32, Y + 266, 600, 30, '#fff'); text(clip(i.scope, 400, 26, half), X + 32, Y + 302, 400, 26, DIM);
+      if (full && i.cmp) bars(X + w / 2 + 8, Y + 110, w / 2 - 48, i.v, i.cmp, 'This session', i.cmpText, t.tint); });
+    foot(H); return c;
+  }
+  /* seven or more: a tally, then a leaderboard */
+  const rh = 104, top = 420, H = top + n * rh + 140; start(H); head();
+  let tx = P; [0, 1, 2].forEach(p => { const k = items.filter(i => i.place === p).length; if (!k) return; drawMedal(x, tx + 30, 334, 30, p, NUM); const a = text(String(k), tx + 76, 352, 800, 58, CARD_TONES[p].tint, { fam: NUM }); tx += 76 + a.wd + 52; });
+  items.forEach((i, k) => { const Y = top + k * rh, t = CARD_TONES[i.place]; if (k) { x.fillStyle = 'rgba(255,255,255,.07)'; x.fillRect(P, Y - 2, W - 2 * P, 2); }
+    drawMedal(x, P + 26, Y + 62, 25, i.place, NUM);
+    const v = val(i), vp = fit(v, 800, 46, 320, NUM); font(800, vp, NUM); const vw = x.measureText(v).width, room = W - 2 * P - 76 - vw - 28;
+    text(clip(i.metric, 600, 34, room), P + 76, Y + 50, 600, 34, '#fff'); text(clip(i.scope, 400, 26, room), P + 76, Y + 86, 400, 26, DIM);
+    text(v, W - P, Y + 68, 800, vp, t.tint, { align: 'right', fam: NUM }); });
+  foot(H); return c;
+}
+async function drawCard({ pic, emoji, kicker, title, body, items }) {
   const W = 1080, H = 1350, c = document.createElement('canvas'), x = c.getContext('2d'), F = '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
   c.width = W; c.height = H; x.fillStyle = '#000'; x.fillRect(0, 0, W, H);
-  if (lines) { /* a session's records: kicker, date, then one line per medal */
-    x.textBaseline = 'alphabetic'; x.fillStyle = '#ff4f7b'; x.font = `600 46px ${F}`; x.fillText(kicker, 90, 170);
-    x.fillStyle = '#fff'; x.font = `700 84px ${F}`; x.fillText(title, 90, 270);
-    const n = lines.length, step = Math.min(160, (H - 400) / n), k = step / 160; let y = 400 + 60 * k;
-    for (const [big, small] of lines) { x.fillStyle = '#fff'; x.font = `700 ${Math.round(66 * k)}px ${F}`; x.fillText(big, 90, y); x.fillStyle = 'rgba(235,235,245,.72)'; x.font = `400 ${Math.round(36 * k)}px ${F}`;
-      let t = small; while (x.measureText(t).width > W - 160 && t.length > 10) t = t.slice(0, -2); x.fillText(t === small ? t : t.trimEnd() + '…', 90, y + 50 * k); y += step; }
-    return c;
-  }
+  if (items) return drawRecords(c, x, F, { kicker, title, items });
   const wrap = (t, size, weight, color, y, max, lh) => { x.font = `${weight} ${size}px ${F}`; x.fillStyle = color; let line = '', n = 0; for (const w of (t || '').split(/\s+/)) { const tryL = line ? line + ' ' + w : w; if (x.measureText(tryL).width > W - 180 && line) { x.fillText(line, 90, y); y += lh; line = w; if (++n >= max - 1) break; } else line = tryL; } if (line) { x.fillText(line, 90, y); y += lh; } return y; };
   let y = 200, img = null; const u = pic;
   if (u) img = await new Promise(ok => { const i = new Image(); if (!u.startsWith('data:')) i.crossOrigin = 'anonymous'; i.onload = () => ok(i); i.onerror = () => ok(null); i.src = u; });
@@ -1045,14 +1119,14 @@ const SCOPES = { session: [e => e.id, 'one session'], day: [e => dayOf(e), 'a da
 function RECS() {
   const c = label('count').toLowerCase(), them = label('them'), per = [];
   for (const s of ['day', 'week', 'month']) per.push(
-    { k: 's_' + s, scope: s, n: `Most sessions in ${SCOPES[s][1]}`, v: es => es.length, f: v => plural(v, 'session') },
-    { k: 't_' + s, scope: s, n: `Most ${c} for ${them} in ${SCOPES[s][1]}`, v: es => sum(es.map(e => e.count_b || 0)), f: v => `${v} ${c}` },
-    { k: 'm_' + s, scope: s, n: `Most time together in ${SCOPES[s][1]}`, v: es => sum(es.map(e => e.minutes || 0)), f: v => durText(v * 6e4) });
+    { k: 's_' + s, scope: s, m: 'Sessions', n: `Most sessions in ${SCOPES[s][1]}`, v: es => es.length, f: v => plural(v, 'session') },
+    { k: 't_' + s, scope: s, m: `${them}'s ${c}`, n: `Most ${c} for ${them} in ${SCOPES[s][1]}`, v: es => sum(es.map(e => e.count_b || 0)), f: v => `${v} ${c}` },
+    { k: 'm_' + s, scope: s, m: 'Time together', n: `Most time together in ${SCOPES[s][1]}`, v: es => sum(es.map(e => e.minutes || 0)), f: v => durText(v * 6e4) });
   return [
-    { k: 'them', scope: 'session', n: `Most ${c} for ${them} in one session`, v: es => es[0].count_b || 0, f: v => `${v} ${c}` },
-    { k: 'long', scope: 'session', n: 'Longest session', v: es => es[0].minutes || 0, f: v => durText(v * 6e4) },
-    { k: 'pos', scope: 'session', n: `Most ${label('list_b').toLowerCase()} in one session`, v: es => (es[0].list_b || []).length, f: v => `${v} ${label('list_b').toLowerCase()}` },
-    { k: 'act', scope: 'session', n: `Most ${label('list_a').toLowerCase()} in one session`, v: es => (es[0].list_a || []).length, f: v => `${v} ${label('list_a').toLowerCase()}` }, ...per];
+    { k: 'them', scope: 'session', m: `${them}'s ${c}`, n: `Most ${c} for ${them} in one session`, v: es => es[0].count_b || 0, f: v => `${v} ${c}` },
+    { k: 'long', scope: 'session', m: 'Session length', n: 'Longest session', v: es => es[0].minutes || 0, f: v => durText(v * 6e4) },
+    { k: 'pos', scope: 'session', m: label('list_b'), n: `Most ${label('list_b').toLowerCase()} in one session`, v: es => (es[0].list_b || []).length, f: v => `${v} ${label('list_b').toLowerCase()}` },
+    { k: 'act', scope: 'session', m: label('list_a'), n: `Most ${label('list_a').toLowerCase()} in one session`, v: es => (es[0].list_a || []).length, f: v => `${v} ${label('list_a').toLowerCase()}` }, ...per];
 }
 const whenOf = (g) => g.scope === 'session' ? show(g.es[0].started_at, g.es[0].tz, { day: 'numeric', month: 'short', year: 'numeric' }) : g.scope === 'day' ? showDay(g.key, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) : g.scope === 'week' ? `Week of ${showDay(g.key, { day: 'numeric', month: 'short', year: 'numeric' })}` : showDay(g.key + '-15', { month: 'long', year: 'numeric' });
 let podCache = null;
@@ -1074,7 +1148,9 @@ function recordAlerts() {
   for (const r of rs) { const g = top[r.k][0]; if (!g) continue; const e = g.es.at(-1), x = podium().of.get(e.id)?.find(y => y.r.k === r.k && !y.place); if (!x) continue;
     out.push({ key: `s|${r.k}|${g.key}`, at: +new Date(e.started_at), e, title: recordTitle(x) }); }
   for (const r of lockRecords()) { const x = r.top[0];
-    out.push({ key: `l|${r.k}|${x.t}`, at: x.end || x.t, title: r.card(x.v), body: `${x.when}.${r.prev ? ` The old best was ${r.f(r.prev)}.` : ''}`, open: () => lockRecordView(r) }); }
+    const val = r.f(x.v), m = val.match(/^([\d,]+) (.+)$/), tail = val.match(/^([\d,]+h)$/);
+    out.push({ key: `l|${r.k}|${x.t}`, at: x.end || x.t, title: r.card(x.v), body: `${x.when}.${r.prev ? ` The old best was ${r.f(r.prev)}.` : ''}`, open: () => lockRecordView(r),
+      card: { kicker: 'New record', title: x.when, file: 'Record', items: [{ place: 0, num: m ? m[1] : val, unit: m ? m[2] : '', metric: r.m, scope: r.sc === 'lock' ? '' : r.sc, v: x.v, cmp: r.prev, cmpText: r.prev ? `Old best ${r.f(r.prev)}` : null }] } }); }
   if (!S.set.recSeen) { S.set.recSeen = out.filter(a => a.at < Date.now() - 36 * 36e5).map(a => a.key); saveSettings(); }
   /* session records are grouped: one notification per session, opening its card */
   const fresh = out.filter(a => !S.set.recSeen.includes(a.key)), bySes = new Map(), rest = [];
@@ -1083,7 +1159,7 @@ function recordAlerts() {
 }
 function recordAlert(a) {
   const seen = () => { S.set.recSeen = [...S.set.recSeen, ...a.keys].slice(-300); saveSettings(); };
-  const card = { emoji: '🏆', kicker: 'New record', title: a.title, body: a.body, file: 'Record' };
+  const card = a.card || { emoji: '🏆', kicker: 'New record', title: a.title, body: a.body, file: 'Record' };
   return h('button.card.due.recal', { onclick: () => { seen(); if (a.session) return openSessionCard(a.session); const img = h('img.cardpv', { alt: `${a.title}. ${a.body}` }); drawCard(card).then(c => { img.src = c.toDataURL('image/png'); });
     sheet('🏆 New record', [img, h('button.btn', { style: 'margin-top:14px', onclick: () => { closeSheet(); a.open(); } }, 'See the details')],
     () => shareCard(card), () => { closeSheet(); render(); }, `Send to ${label('them')}`); } },
@@ -1097,10 +1173,12 @@ const recordLine = (x, short) => {
 };
 const sessionMedals = e => [...(podium().of.get(e.id) || [])].sort((a, b) => a.place - b.place || podium().rs.indexOf(a.r) - podium().rs.indexOf(b.r));
 const sessionCard = e => { const ms = sessionMedals(e); return { kicker: ms.some(x => !x.place) ? 'New record' : 'Records', title: show(e.started_at, e.tz, { weekday: 'long', day: 'numeric', month: 'long' }), file: 'Records',
-  lines: ms.map(x => [`${MEDAL[x.place]} ${x.r.f(x.v)}`, recordLine(x, true)]) }; };
+  items: ms.map(x => { const val = x.r.f(x.v), m = val.match(/^([\d,]+) (.+)$/), best = podium().top[x.r.k][0];
+    return { place: x.place, num: m ? m[1] : val, unit: m ? m[2] : '', metric: x.r.m, scope: x.r.scope === 'session' ? 'One session' : x.r.scope === 'day' ? 'In a day' : x.r.scope === 'week' ? `Week of ${showDay(x.g.key, { day: 'numeric', month: 'short' })}` : showDay(x.g.key + '-15', { month: 'long', year: 'numeric' }),
+      note: recordLine(x, true), v: x.v, cmp: x.place ? best.v : x.prev, cmpText: x.place ? `Best ${x.r.f(best.v)}` : x.prev ? `Old best ${x.r.f(x.prev)}` : null }; }) }; };
 /* the session's card: a preview, then send */
 function openSessionCard(e) {
-  const card = sessionCard(e), img = h('img.cardpv', { alt: card.lines.map(l => l.join('. ')).join('. ') }); drawCard(card).then(c => { img.src = c.toDataURL('image/png'); });
+  const card = sessionCard(e), img = h('img.cardpv', { alt: card.items.map(i => `${MEDAL[i.place]} ${i.num} ${i.unit}, ${i.metric}, ${i.scope}. ${i.note}`).join(' ') }); drawCard(card).then(c => { img.src = c.toDataURL('image/png'); });
   sheet('🏆 Records', [img, h('button.btn', { style: 'margin-top:14px', onclick: () => { closeSheet(); viewEntry(e); } }, 'See the session')], () => shareCard(card), () => { closeSheet(); render(); }, `Send to ${label('them')}`);
 }
 const recordTitle = x => `${x.r.f(x.v)} in ${SCOPES[x.r.scope][1]}`.replace(/^(\d+h \d+m|\d+m) in one session$/, '$1, our longest session');

@@ -990,55 +990,47 @@ function filmStats() {
 /* ---------- log or edit an entry ---------- */
 /* a finished session, read only; Edit opens the form */
 /* ---------- records ----------
-   A session breaks a record when it beats every session before it (ties don't count), once there are 5 earlier sessions to beat. */
-const RECS = () => [
-  { k: 'them', n: `Most ${label('count').toLowerCase()} for ${label('them')}`, v: e => e.count_b || 0, f: v => `${v} ${label('count').toLowerCase()}`, card: v => `${v} ${label('count').toLowerCase()} in one session` },
-  { k: 'me', n: `Most ${label('count').toLowerCase()} for ${label('me')}`, v: e => e.count_a || 0, f: v => `${v} ${label('count').toLowerCase()}`, card: v => `${v} ${label('count').toLowerCase()} for ${label('me')} in one session` },
-  { k: 'long', n: 'Longest session', v: e => e.minutes || 0, f: v => durText(v * 6e4), card: v => `${durText(v * 6e4)}, our longest session` },
-  { k: 'pos', n: `Most ${label('list_b').toLowerCase()} in one session`, v: e => (e.list_b || []).length, f: v => `${v} ${label('list_b').toLowerCase()}`, card: v => `${v} ${label('list_b').toLowerCase()} in one session` },
-  { k: 'act', n: `Most ${label('list_a').toLowerCase()} in one session`, v: e => (e.list_a || []).length, f: v => `${v} ${label('list_a').toLowerCase()}`, card: v => `${v} ${label('list_a').toLowerCase()} in one session` }];
-function records() {
-  const rs = RECS(), best = {}, broke = new Map();
-  [...S.entries].sort((a, b) => a.started_at < b.started_at ? -1 : 1).forEach((e, i) => rs.forEach(r => {
-    const v = r.v(e), b = best[r.k];
-    if (b && i >= 5 && v > b.v && v > 0) (broke.get(e.id) || broke.set(e.id, []).get(e.id)).push({ r, v, prev: b });
-    if (!b || v > b.v) best[r.k] = { v, e };
-  }));
-  return { rs, best, broke };
-}
-/* the top three sessions for each record: highest first, and on a tie whoever got there first keeps the place */
+   Session records, plus day, week and month records. Each has gold, silver and bronze: higher value first, on a tie the earlier one keeps the place.
+   A day, week or month record shows on the last session of that period. */
 const MEDAL = ['🥇', '🥈', '🥉'], PLACE = ['1st', '2nd', '3rd'];
+const monday = d => addDay(d, -((new Date(d + 'T12:00:00Z').getUTCDay() + 6) % 7));
+const SCOPES = { session: [e => e.id, 'one session'], day: [e => dayOf(e), 'a day'], week: [e => monday(dayOf(e)), 'a week'], month: [e => dayOf(e).slice(0, 7), 'a month'] };
+function RECS() {
+  const c = label('count').toLowerCase(), them = label('them'), per = [];
+  for (const s of ['day', 'week', 'month']) per.push(
+    { k: 's_' + s, scope: s, n: `Most sessions in ${SCOPES[s][1]}`, v: es => es.length, f: v => plural(v, 'session') },
+    { k: 't_' + s, scope: s, n: `Most ${c} for ${them} in ${SCOPES[s][1]}`, v: es => sum(es.map(e => e.count_b || 0)), f: v => `${v} ${c}` },
+    { k: 'm_' + s, scope: s, n: `Most time together in ${SCOPES[s][1]}`, v: es => sum(es.map(e => e.minutes || 0)), f: v => durText(v * 6e4) });
+  return [
+    { k: 'them', scope: 'session', n: `Most ${c} for ${them} in one session`, v: es => es[0].count_b || 0, f: v => `${v} ${c}` },
+    { k: 'long', scope: 'session', n: 'Longest session', v: es => es[0].minutes || 0, f: v => durText(v * 6e4) },
+    { k: 'pos', scope: 'session', n: `Most ${label('list_b').toLowerCase()} in one session`, v: es => (es[0].list_b || []).length, f: v => `${v} ${label('list_b').toLowerCase()}` },
+    { k: 'act', scope: 'session', n: `Most ${label('list_a').toLowerCase()} in one session`, v: es => (es[0].list_a || []).length, f: v => `${v} ${label('list_a').toLowerCase()}` }, ...per];
+}
+const whenOf = (g) => g.scope === 'session' ? show(g.es[0].started_at, g.es[0].tz, { day: 'numeric', month: 'short', year: 'numeric' }) : g.scope === 'day' ? showDay(g.key, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) : g.scope === 'week' ? `Week of ${showDay(g.key, { day: 'numeric', month: 'short', year: 'numeric' })}` : showDay(g.key + '-15', { month: 'long', year: 'numeric' });
 let podCache = null;
 function podium() {
   if (podCache?.arr === S.entries) return podCache;
-  const rs = RECS(), top = {}, of = new Map(), old = records().broke;
+  const rs = RECS(), groups = {}, top = {}, of = new Map();
+  for (const [sc, [key]] of Object.entries(SCOPES)) { const m = new Map(); for (const e of [...S.entries].sort((a, b) => a.started_at < b.started_at ? -1 : 1)) { const k = key(e); (m.get(k) || m.set(k, { key: k, scope: sc, es: [] }).get(k)).es.push(e); } groups[sc] = [...m.values()]; }
   for (const r of rs) {
-    top[r.k] = S.entries.filter(e => r.v(e) > 0).sort((a, b) => r.v(b) - r.v(a) || (a.started_at < b.started_at ? -1 : 1)).slice(0, 3);
-    top[r.k].forEach((e, i) => (of.get(e.id) || of.set(e.id, []).get(e.id)).push({ r, place: i, v: r.v(e), prev: i === 0 ? (old.get(e.id) || []).find(x => x.r.k === r.k)?.prev : null }));
+    const gs = groups[r.scope].map(g => ({ ...g, v: r.v(g.es) })).filter(g => g.v > 0), t0 = g => g.es[0].started_at;
+    top[r.k] = [...gs].sort((a, b) => b.v - a.v || (t0(a) < t0(b) ? -1 : 1)).slice(0, 3);
+    top[r.k].forEach((g, i) => { const last = g.es.at(-1), before = gs.filter(x => t0(x) < t0(g)), prev = i ? null : before.length ? Math.max(...before.map(x => x.v)) : null;
+      (of.get(last.id) || of.set(last.id, []).get(last.id)).push({ r, place: i, v: g.v, g, prev }); });
   }
   return podCache = { arr: S.entries, rs, top, of };
 }
 function recordCard(e, x) {
-  shareCard({ emoji: '🏆', kicker: 'New record', title: x.r.card(x.v), body: `${show(e.started_at, e.tz, { weekday: 'long', day: 'numeric', month: 'long' })}.${x.prev ? ` The old best was ${x.r.f(x.prev.v)}.` : ''}`, file: 'Record' });
-}
-/* best weeks, months and locks, worked out from everything logged */
-function periodRecords() {
-  const by = (f) => { const m = new Map(); for (const e of S.entries) { const k = f(e); m.set(k, (m.get(k) || 0) + 1); } return [...m].sort((a, b) => b[1] - a[1])[0]; };
-  const monday = d => addDay(d, -((new Date(d + 'T12:00:00Z').getUTCDay() + 6) % 7));
-  const wk = by(e => monday(dayOf(e))), mo = by(e => dayOf(e).slice(0, 7)), lk = lockGroups().sort((a, b) => b.on - a.on)[0];
-  const out = [];
-  if (wk) out.push(['Most sessions in a week', plural(wk[1], 'session'), `Week of ${showDay(wk[0], { day: 'numeric', month: 'short', year: 'numeric' })}`]);
-  if (mo) out.push(['Most sessions in a month', plural(mo[1], 'session'), showDay(mo[0] + '-15', { month: 'long', year: 'numeric' })]);
-  if (lk) out.push([`Longest time ${label('timer').toLowerCase()}`, durText(lk.on) + (lk.open ? ' (now)' : ''), show(lk.ts[0].started_at, lk.ts[0].tz, { day: 'numeric', month: 'short', year: 'numeric' })]);
-  return out;
+  shareCard({ emoji: '🏆', kicker: 'New record', title: `${x.r.f(x.v)} in ${SCOPES[x.r.scope][1]}`.replace(/^(\d+h \d+m|\d+m) in one session$/, '$1, our longest session'), body: `${whenOf(x.g)}.${x.prev ? ` The old best was ${x.r.f(x.prev)}.` : ''}`, file: 'Record' });
 }
 function recordsBox() {
   if (!S.entries.length) return null;
-  const { rs, top } = podium(), when = e => show(e.started_at, e.tz, { day: 'numeric', month: 'short', year: 'numeric' });
+  const { rs, top } = podium(), lk = lockGroups().sort((a, b) => b.on - a.on)[0], short = (r, v) => r.f(v).replace(/ .*/, m => /\d/.test(m) ? m : '');
   return [h('h2', null, 'Records'), h('div.list', null,
-    rs.filter(r => top[r.k].length).map(r => h('button.item', { onclick: () => viewEntry(top[r.k][0]) }, h('div.d', null, '🥇'), h('div.t', null, r.f(r.v(top[r.k][0]))),
-      h('div.m', null, [`${r.n} · ${when(top[r.k][0])}`, ...top[r.k].slice(1).map((e, i) => `${MEDAL[i + 1]} ${r.k === 'long' ? durText(r.v(e) * 6e4) : r.v(e)}`)].join(' · ')))),
-    periodRecords().map(([n, v, w]) => h('div.item', null, h('div.d', null, '🥇'), h('div.t', null, v), h('div.m', null, `${n} · ${w}`))))];
+    rs.filter(r => top[r.k].length).map(r => h('button.item', { onclick: () => viewEntry(top[r.k][0].es.at(-1)) }, h('div.d', null, '🥇'), h('div.t', null, r.f(top[r.k][0].v)),
+      h('div.m', null, [r.n, whenOf(top[r.k][0]), ...top[r.k].slice(1).map((g, i) => `${MEDAL[i + 1]} ${short(r, g.v)}`)].join(' · ')))),
+    lk ? h('div.item', null, h('div.d', null, '🥇'), h('div.t', null, durText(lk.on) + (lk.open ? ' (now)' : '')), h('div.m', null, `Longest time ${label('timer').toLowerCase()} · ${show(lk.ts[0].started_at, lk.ts[0].tz, { day: 'numeric', month: 'short', year: 'numeric' })}`)) : null)];
 }
 function viewEntry(e) {
   const kv = (k, v) => v == null || v === '' || (Array.isArray(v) && !v.length) ? null : h('div.kv', null, h('span.dim', null, k), h('span', null, Array.isArray(v) ? v.join(', ') : String(v)));
@@ -1047,7 +1039,7 @@ function viewEntry(e) {
   sheet(show(e.started_at, e.tz, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }), [
     h('p.dim', { style: 'margin:-14px 4px 18px' }, [show(e.started_at, e.tz, { hour: 'numeric', minute: '2-digit' }), e.minutes != null ? `${e.minutes} min` : null].filter(Boolean).join(', ')),
     (podium().of.get(e.id) || []).length ? [h('h2', { style: 'margin-top:0' }, 'Records'), h('div.list', null, podium().of.get(e.id).sort((a, b) => a.place - b.place).map(x => h('div.recrow', null,
-      h('div', null, h('b', null, `${MEDAL[x.place]} ${x.r.f(x.v)}`)), h('div.dim.small', null, `${PLACE[x.place]}: ${x.r.n.replace(/^./, c => c.toLowerCase())}.${x.place ? ` The best is ${x.r.f(x.r.v(podium().top[x.r.k][0]))}.` : x.prev ? ` The old best was ${x.r.f(x.prev.v)}.` : ''}`),
+      h('div', null, h('b', null, `${MEDAL[x.place]} ${x.r.f(x.v)}`)), h('div.dim.small', null, `${PLACE[x.place]}: ${x.r.n.replace(/^./, c => c.toLowerCase())}${x.r.scope === 'session' ? '' : `, ${whenOf(x.g)}`}.${x.place ? ` The best is ${x.r.f(podium().top[x.r.k][0].v)}.` : x.prev ? ` The old best was ${x.r.f(x.prev)}.` : ''}`),
       x.place === 0 ? h('button.btn.addt', { onclick: () => recordCard(e, x) }, `Send to ${label('them')}`) : null)))] : null,
     pos.length ? [h('h2', { style: 'margin-top:0' }, label('list_b')), h('div.list', null, pos.map(p => h('div.vpos', null, picNode(p, true), h('div', null, h('b', null, p.name), p.about ? h('p.dim', null, p.about) : null))))] : null,
     h('h2', null, 'Details'), h('div.list', null, [

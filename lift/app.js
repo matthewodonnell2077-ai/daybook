@@ -247,7 +247,7 @@ async function pullWork(){if(!window.liftWorkouts)return;try{let from=wk.length?
 let sigFor='';async function pullSignals(){if(!window.liftSignals)return;const d=[...new Set(all().filter(s=>s.day!=='Test').map(s=>s.date))].sort();if(!d.length||sigFor===d.join())return;try{const a=await window.liftSignals(d);if(!Array.isArray(a))return;sigFor=d.join();signals=a;LS.set('sig',a);if(tab==='compare')compare()}catch{}}
 
 /* ---- shell ---- */
-const TABS={train:'Train',lifts:'Lifts',health:'Health',compare:'Compare'};
+const TABS={train:'Train',lifts:'Lifts',compare:'Compare',health:'Health'};
 const draw=()=>{head();if(tab==='train'){if(!$('rev').hidden)return;train()}if(tab==='lifts')lifts();if(tab==='health')health();if(tab==='compare'){compare();pullSignals()}};
 function go(t){tab=TABS[t]?t:'train';document.querySelectorAll('[data-tab]').forEach(e=>e.hidden=e.id!==tab);chips('nav',Object.entries(TABS),tab);draw();scrollTo(0,0)}
 $('nav').onclick=e=>{if(e.target.dataset.k)go(e.target.dataset.k)};

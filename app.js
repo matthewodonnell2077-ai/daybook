@@ -362,7 +362,7 @@ function lockRecords() {
     { k: 'wk', m: `Hours ${L}`, sc: 'In a week', n: `Most hours ${L} in a week`, items: weeks, f: hrs, card: v => `${hrs(v)} ${L} in a week` },
     { k: 'mo', m: `Hours ${L}`, sc: 'In a month', n: `Most hours ${L} in a month`, items: months, f: hrs, card: v => `${hrs(v)} ${L} in a month` },
     { k: 'yr', m: `Hours ${L}`, sc: 'In a year', n: `Most hours ${L} in a year`, items: years, f: hrs, card: v => `${hrs(v)} ${L} in a year` }];
-  const out = defs.map(r => { const top = [...r.items].sort((a, b) => b.v - a.v || a.t - b.t).slice(0, 3), g0 = top[0], before = g0 ? r.items.filter(x => x.t < g0.t) : [];
+  const out = defs.map(r => { const top = podiumOf([...r.items].sort((a, b) => b.v - a.v || a.t - b.t)), g0 = top[0], before = g0 ? r.items.filter(x => x.t < g0.t) : [];
     return { ...r, top, prev: before.length ? Math.max(...before.map(x => x.v)) : null }; }).filter(r => r.top.length);
   lrCache = { key, out }; return out;
 }
@@ -1204,6 +1204,15 @@ function RECS() {
     { k: 'act', scope: 'session', m: label('list_a'), n: `Most ${label('list_a').toLowerCase()} in one session`, v: es => (es[0].list_a || []).length, f: v => nOf(v, label('list_a').toLowerCase()) }, ...per];
 }
 const whenOf = (g) => g.scope === 'session' ? show(g.es[0].started_at, g.es[0].tz, { day: 'numeric', month: 'short', year: 'numeric' }) : g.scope === 'day' ? showDay(g.key, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) : g.scope === 'week' ? `Week of ${showDay(g.key, { day: 'numeric', month: 'short', year: 'numeric' })}` : showDay(g.key + '-15', { month: 'long', year: 'numeric' });
+/* three places from a sorted list: gold, then at most one tie with gold, then each place must be lower than the one before,
+   so a medal always means something (ten days with 2 sessions don't all get medals). */
+function podiumOf(sorted) {
+  /* and a medal has to beat the typical result: the middle value of everything logged for that record */
+  const vs = sorted.map(g => g.v).sort((a, b) => a - b), mid = vs.length ? (vs[(vs.length - 1) >> 1] + vs[vs.length >> 1]) / 2 : 0, top = [];
+  for (const g of sorted) { if (top.length === 3 || g.v <= mid) break; const last = top.at(-1);
+    if (!last || (top.length === 1 && g.v === last.v) || g.v < last.v) top.push(g); }
+  return top;
+}
 let podCache = null;
 function podium() {
   if (podCache?.arr === S.entries) return podCache;
@@ -1211,7 +1220,7 @@ function podium() {
   for (const [sc, [key]] of Object.entries(SCOPES)) { const m = new Map(); for (const e of [...S.entries].sort((a, b) => a.started_at < b.started_at ? -1 : 1)) { const k = key(e); (m.get(k) || m.set(k, { key: k, scope: sc, es: [] }).get(k)).es.push(e); } groups[sc] = [...m.values()]; }
   for (const r of rs) {
     const gs = groups[r.scope].map(g => ({ ...g, v: r.v(g.es) })).filter(g => g.v > 0), t0 = g => g.es[0].started_at;
-    top[r.k] = [...gs].sort((a, b) => b.v - a.v || (t0(a) < t0(b) ? -1 : 1)).slice(0, 3);
+    top[r.k] = podiumOf([...gs].sort((a, b) => b.v - a.v || (t0(a) < t0(b) ? -1 : 1)));
     top[r.k].forEach((g, i) => { const last = g.es.at(-1), before = gs.filter(x => t0(x) < t0(g)), prev = i ? null : before.length ? Math.max(...before.map(x => x.v)) : null;
       (of.get(last.id) || of.set(last.id, []).get(last.id)).push({ r, place: i, v: g.v, g, prev }); });
   }

@@ -260,7 +260,8 @@ function dayAll(date, xs) {
 function dayView(d, nm) {
   const g = gap(today(), d);
   const when = `${showDay(d, { weekday: 'long', day: 'numeric', month: 'long' })}. ${g === 0 ? 'Today!' : g > 0 ? `In ${plural(g, 'day')}.` : `${plural(-g, 'day')} ago.`}`;
-  sheet(`🎉 ${nm}`, [h('p.dim', { style: 'margin:-14px 4px 18px' }, when)], () => shareCard({ emoji: '🎉', kicker: g < 0 ? 'Remember this one?' : 'Coming up', title: nm, body: when, file: nm }), closeSheet, `Send to ${label('them')}`);
+  const card = { kicker: g < 0 ? 'Remember this one?' : 'Coming up', title: nm, body: when, file: nm, date: d }, img = h('img.cardpv', { alt: `${nm}. ${when}` }); drawCard(card).then(cv => { img.src = cv.toDataURL('image/png'); });
+  sheet(`🎉 ${nm}`, [img], () => shareCard(card), closeSheet, `Send to ${label('them')}`);
 }
 /* ---------- the lock tab ---------- */
 /* the lock tab's own picture: the streak as a bar against the record (and target) */
@@ -899,7 +900,12 @@ function openPos(p) {
 /* a picture card to send from the share sheet */
 async function sharePos(p) {
   const kicker = forOther(p) ? `Featured: one for you and ${withWho(p)}` : 'Featured position, not tried yet';
-  return shareCard({ pic: picUrl(p), kicker, title: p.name, body: p.about, file: p.name });
+  cardSheet(p.name, { pic: picUrl(p), kicker, title: p.name, body: p.about, file: p.name });
+}
+/* shows the card exactly as it will be sent, with the send button under it */
+function cardSheet(head, card) {
+  const img = h('img.cardpv', { alt: [card.kicker, card.title, card.body].filter(Boolean).join('. ') }); drawCard(card).then(cv => { img.src = cv.toDataURL('image/png'); });
+  sheet(head, [img], () => shareCard(card), closeSheet, `Send to ${label('them')}`);
 }
 /* a picture card to send from the share sheet: optional picture (or an emoji), a coloured line, a big title and a few lines of text */
 /* ---------- the records card (shared with Jemma, so it gets the most care) ----------
@@ -983,20 +989,56 @@ function drawRecords(c, x, F, { kicker, title, items }) {
     text(v, W - P, Y + 68, 800, vp, t.tint, { align: 'right', fam: NUM }); });
   foot(H); return c;
 }
-async function drawCard({ pic, emoji, kicker, title, body, items }) {
+/* the position and day cards, in the same family as the records card: glow, rounded numerals, Daybook mark, sized to content */
+/* where the white figures sit in a position picture, so the card can frame them tightly */
+function inkBox(img) {
+  try { const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; const g = c.getContext('2d'); g.drawImage(img, 0, 0); const d = g.getImageData(0, 0, c.width, c.height).data;
+    let x0 = c.width, y0 = c.height, x1 = -1, y1 = -1;
+    for (let y = 0; y < c.height; y += 2) for (let x = 0; x < c.width; x += 2) { const i = (y * c.width + x) * 4; if (d[i] + d[i + 1] + d[i + 2] > 600) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; } }
+    return x1 < 0 ? { x: 0, y: 0, w: img.width, h: img.height } : { x: x0, y: y0, w: x1 - x0 + 2, h: y1 - y0 + 2 };
+  } catch { return { x: 0, y: 0, w: img.width, h: img.height }; }
+}
+async function drawFeature(c, x, F, { pic, emoji, kicker, title, body, date }) {
+  const W = 1080, P = 96, NUM = 'ui-rounded, "SF Pro Rounded", -apple-system, system-ui, sans-serif', DIM = 'rgba(235,235,245,.62)', FAINT = 'rgba(235,235,245,.38)', ROSE = '#ff4f7b';
+  const font = (w, px, fam) => { x.font = `${w} ${px}px ${fam || F}`; };
+  const lines = (t, w, px, max, width) => { font(w, px); const out = []; let line = ''; for (const wd of String(t || '').split(/\s+/).filter(Boolean)) { const tryL = line ? line + ' ' + wd : wd; if (x.measureText(tryL).width > width && line) { out.push(line); line = wd; } else line = tryL; } if (line) out.push(line);
+    if (out.length > max) { out.length = max; let l = out[max - 1]; while (l.length > 4 && x.measureText(l + '…').width > width) l = l.slice(0, -1); out[max - 1] = l.trimEnd() + '…'; } return out; };
+  const put = (ls, X, Y, w, px, lh, col, align) => { font(w, px); x.fillStyle = col; x.textAlign = align || 'left'; ls.forEach((l, i) => x.fillText(l, X, Y + i * lh)); x.textAlign = 'left'; return Y + (ls.length - 1) * lh; };
+  const glow = (X, Y, r, col, a, hh) => { const g = x.createRadialGradient(X, Y, 0, X, Y, r); g.addColorStop(0, col + a); g.addColorStop(1, col + '00'); x.fillStyle = g; x.fillRect(0, 0, W, hh); };
+  const foot = hh => { x.lineWidth = 5; x.strokeStyle = ROSE; x.beginPath(); x.arc(P + 14, hh - 70, 13, -Math.PI / 2, Math.PI * 1.4); x.stroke(); font(600, 30); x.fillStyle = FAINT; x.fillText('Daybook', P + 42, hh - 59); };
+  const size = hh => { c.height = Math.round(hh); x.textBaseline = 'alphabetic'; x.fillStyle = '#000'; x.fillRect(0, 0, W, hh); };
+  let img = null;
+  if (pic) img = await new Promise(ok => { const i = new Image(); if (!pic.startsWith('data:')) i.crossOrigin = 'anonymous'; i.onload = () => ok(i); i.onerror = () => ok(null); i.src = pic; });
+  if (date) { /* a day to look forward to (or back on): a calendar page */
+    const d = new Date(date + 'T12:00:00Z'), mon = d.toLocaleString('en-AU', { month: 'short', timeZone: 'UTC' }), wk = d.toLocaleString('en-AU', { weekday: 'long', timeZone: 'UTC' }), PUR = '#c48bff';
+    const tl = lines(title, 800, 92, 3, W - 2 * P), bl = lines(body, 400, 38, 3, W - 2 * P), H = 760 + (tl.length - 1) * 100 + 84 + (bl.length - 1) * 54 + 140;
+    size(H); glow(W / 2, 330, 560, PUR, '55', H); glow(0, H, 800, ROSE, '14', H);
+    const tw = 380, th = 420, X = (W - tw) / 2, Y = 120;
+    x.save(); x.shadowColor = 'rgba(0,0,0,.6)'; x.shadowBlur = 60; x.shadowOffsetY = 24; x.beginPath(); x.roundRect(X, Y, tw, th, 70); const g = x.createLinearGradient(0, Y, 0, Y + th); g.addColorStop(0, '#ffffff'); g.addColorStop(1, '#e6e6ee'); x.fillStyle = g; x.fill(); x.restore();
+    x.save(); x.beginPath(); x.roundRect(X, Y, tw, th, 70); x.clip(); x.fillStyle = PUR; x.fillRect(X, Y, tw, 120); x.restore();
+    font(700, 58); x.fillStyle = '#fff'; x.textAlign = 'center'; x.fillText(mon, W / 2, Y + 82);
+    font(800, 230, NUM); x.fillStyle = '#111114'; x.fillText(String(d.getUTCDate()), W / 2, Y + 340); font(600, 36); x.fillStyle = '#6b6b75'; x.fillText(wk, W / 2, Y + 396); x.textAlign = 'left';
+    font(600, 40); x.fillStyle = ROSE; x.textAlign = 'center'; x.fillText(kicker, W / 2, 660); x.textAlign = 'left';
+    let y = put(tl, W / 2, 760, 800, 92, 100, '#fff', 'center');
+    put(bl, W / 2, y + 84, 400, 38, 54, DIM, 'center'); foot(H); return c;
+  }
+  /* a position: the picture on its plum panel, then the name and what it is */
+  const ib = img && inkBox(img), ph = img ? Math.round(Math.max(440, Math.min(760, (W - 2 * (P - 36) - 140) * ib.h / ib.w + 150))) : 0, tl = lines(title, 800, 88, 2, W - 2 * P), bl = lines(body, 400, 38, 7, W - 2 * P), top = 200;
+  const H = top + (ph ? ph + 110 : 80) + (tl.length - 1) * 96 + 70 + (bl.length - 1) * 54 + 140; size(H); glow(W * .8, -40, 900, ROSE, '33', H); glow(0, H, 900, '#5f0042', '66', H);
+  font(600, 40); x.fillStyle = ROSE; x.fillText(kicker, P, 150);
+  if (img) { const X = P - 36, w = W - 2 * X;
+    x.save(); x.shadowColor = 'rgba(0,0,0,.55)'; x.shadowBlur = 50; x.shadowOffsetY = 20; x.beginPath(); x.roundRect(X, top, w, ph, 52); x.fillStyle = '#5f0042'; x.fill(); x.restore();
+    x.save(); x.beginPath(); x.roundRect(X, top, w, ph, 52); x.clip(); const b = ib, k = Math.min((w - 140) / b.w, (ph - 120) / b.h, 4); x.imageSmoothingQuality = 'high';
+      x.drawImage(img, X + w / 2 - (b.x + b.w / 2) * k, top + ph / 2 - (b.y + b.h / 2) * k, img.width * k, img.height * k); x.restore();
+    x.lineWidth = 2; x.strokeStyle = 'rgba(255,255,255,.08)'; x.beginPath(); x.roundRect(X, top, w, ph, 52); x.stroke(); }
+  let y = put(tl, P, top + (ph ? ph + 110 : 80), 800, 88, 96, '#fff');
+  put(bl, P, y + 70, 400, 38, 54, DIM); foot(H); return c;
+}
+async function drawCard({ pic, emoji, kicker, title, body, items, date }) {
   const W = 1080, H = 1350, c = document.createElement('canvas'), x = c.getContext('2d'), F = '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
   c.width = W; c.height = H; x.fillStyle = '#000'; x.fillRect(0, 0, W, H);
   if (items) return drawRecords(c, x, F, { kicker, title, items });
-  const wrap = (t, size, weight, color, y, max, lh) => { x.font = `${weight} ${size}px ${F}`; x.fillStyle = color; let line = '', n = 0; for (const w of (t || '').split(/\s+/)) { const tryL = line ? line + ' ' + w : w; if (x.measureText(tryL).width > W - 180 && line) { x.fillText(line, 90, y); y += lh; line = w; if (++n >= max - 1) break; } else line = tryL; } if (line) { x.fillText(line, 90, y); y += lh; } return y; };
-  let y = 200, img = null; const u = pic;
-  if (u) img = await new Promise(ok => { const i = new Image(); if (!u.startsWith('data:')) i.crossOrigin = 'anonymous'; i.onload = () => ok(i); i.onerror = () => ok(null); i.src = u; });
-  if (img) { const s = 620, k = Math.max(s / img.width, s / img.height); x.save(); x.beginPath(); x.roundRect((W - s) / 2, 110, s, s, 60); x.clip(); x.drawImage(img, (W - img.width * k) / 2, 110 + (s - img.height * k) / 2, img.width * k, img.height * k); x.restore(); y = 860; }
-  else if (emoji) { x.font = `220px ${F}`; x.textAlign = 'left'; x.textBaseline = 'alphabetic'; x.fillText(emoji, 80, 460); y = 640; }
-  else { x.strokeStyle = '#ff4f7b'; x.lineWidth = 14; x.lineCap = 'round'; for (let i = 0; i < 24; i++) { const a = i / 24 * Math.PI * 2, r1 = 130, r2 = 130 + (i % 3 ? 26 : 44); x.globalAlpha = i < 4 ? .35 : 1; x.beginPath(); x.moveTo(W - 250 + r1 * Math.sin(a), 330 - r1 * Math.cos(a)); x.lineTo(W - 250 + r2 * Math.sin(a), 330 - r2 * Math.cos(a)); x.stroke(); } x.globalAlpha = 1; y = 640; }
-  y = wrap(kicker, 46, 600, '#ff4f7b', y, 1, 70) + 30;
-  y = wrap(title, 104, 700, '#ffffff', y, 3, 118) + 20;
-  wrap(body, 46, 400, 'rgba(235,235,245,.72)', y, 6, 64);
-  return c;
+  return drawFeature(c, x, F, { pic, emoji, kicker, title, body, date });
 }
 async function shareCard(o) {
   const c = await drawCard(o), file = o.file;

@@ -68,6 +68,19 @@ function streaks(strict) {
   return out;
 }
 
+/* locks joined the same way as streaks: a maintenance unlock (or any unlock relocked in time) stays inside one entry. Newest first. */
+function lockGroups() {
+  const out = [];
+  for (const t of [...S.timers].sort((a, b) => a.started_at < b.started_at ? -1 : 1)) {
+    const a = +new Date(t.started_at), b = t.ended_at ? +new Date(t.ended_at) : Date.now(), g = out.at(-1), last = g?.ts.at(-1);
+    if (g && last.ended_at && a < keepUntil(last.ended_at, t.tz)) { g.gaps.push(a - +new Date(last.ended_at)); g.ts.push(t); g.on += b - a; g.b = Math.max(g.b, b); g.open = !t.ended_at; }
+    else out.push({ ts: [t], gaps: [], a, b, on: b - a, open: !t.ended_at });
+  }
+  return out.reverse();
+}
+/* locked time so far in the current entry, maintenance gaps left out */
+const lockedNow = () => { const g = lockGroups()[0]; return g?.open ? g.on + (Date.now() - g.b) : 0; };
+
 /* ---------- data ---------- */
 async function all(table) {
   const rows = [];
@@ -228,9 +241,9 @@ function timerCard(full) {
   const s = st.find(x => x.open) || { a: +new Date(open.started_at), b: Date.now() }, run = Date.now() - s.a, d1 = x => (x / 864e5).toFixed(1);
   const free = streaks(true).find(x => x.open), split = free && free.a > s.a;
   const rec = Math.max(0, ...st.filter(x => !x.open).map(x => x.b - x.a)), tg = targetOf(open), tl = tg && new Date(tg) - Date.now();
-  return h('section.timer.hero', null, full ? lockArt(open, null, { run, rec, tg }) : dial([h('div.n', null, label('timer')), clockNode(Date.now() - new Date(open.started_at)), h('div.u', null, dayLine() || '')], run / (rec || run), go),
+  return h('section.timer.hero', null, full ? lockArt(open, null, { run, rec, tg }) : dial([h('div.n', null, label('timer')), clockNode(lockedNow()), h('div.u', null, dayLine() || '')], run / (rec || run), go),
     h('p.said', null, tg ? [h('b', null, tl > 0 ? `${durText(tl)} to go. ` : 'Target reached. '), `Target ${show(tg, open.tz, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}. `] : null,
-      `Since ${show(open.started_at, open.tz, { weekday: 'long', hour: 'numeric', minute: '2-digit' })}. `, addedNow().length ? h('b', null, `${open.holder || TM('holder') || label('them')} has added ${daysText(sum(addedNow().map(a => a.hours)))}. `) : null, run >= rec ? `Longest streak ever, ${d1(run)} days.` : `Streak ${d1(run)} days, record ${d1(rec)}.`, split ? ` ${d1(Date.now() - free.a)} days since the last ${TM('release').toLowerCase()}.` : null),
+      (() => { const g = lockGroups()[0], t0 = g?.open ? g.ts[0] : open; return `Since ${show(t0.started_at, t0.tz, { weekday: 'long', hour: 'numeric', minute: '2-digit' })}${g?.ts.length > 1 ? `, ${durText(sum(g.gaps))} off for ${plural(g.ts.length - 1, 'unlock')}` : ''}. `; })(), addedNow().length ? h('b', null, `${open.holder || TM('holder') || label('them')} has added ${daysText(sum(addedNow().map(a => a.hours)))}. `) : null, run >= rec ? `Longest streak ever, ${d1(run)} days.` : `Streak ${d1(run)} days, record ${d1(rec)}.`, split ? ` ${d1(Date.now() - free.a)} days since the last ${TM('release').toLowerCase()}.` : null),
     full ? [h('div.acts', null, h('button.btn', { onclick: () => openTimer(open) }, 'Edit'), h('button.btn.go', { onclick: () => stopTimer(open) }, 'Stop')),
     h('button.btn.addt', { onclick: () => openAdd(open) }, '+ Add time')] : null);
 }
@@ -253,7 +266,7 @@ function dayView(d, nm) {
 /* the lock tab's own picture: the streak as a bar against the record (and target) */
 function lockArt(open, last, x = {}) {
   const D = 864e5, now = Date.now();
-  const head = open ? [h('div.ln', null, label('timer')), clockNode(now - new Date(open.started_at))]
+  const head = open ? [h('div.ln', null, label('timer')), clockNode(lockedNow())]
     : [h('div.ln.off', null, `Not ${label('timer').toLowerCase()}`), last?.ended_at ? [clockNode(now - new Date(last.ended_at)), h('div.dim.small', null, 'since the last one ended')] : null];
   let bar = null;
   if (open && x.run) {
@@ -322,9 +335,24 @@ function lockPage() {
     h('h2', null, 'Sleep'), sleepBox(),
     h('h2', null, 'Longest streaks'), h('div.list', null, topN.map((x, i) => h('div.past.wide', null, h('b', null, `${i + 1}. ${d1(x.b - x.a)}${x.open ? ' (now)' : ''}`), h('span.dim', null, show(new Date(x.a).toISOString(), TZ(), { day: 'numeric', month: 'short', year: 'numeric' }))))),
     endStats() ? [h('h2', null, 'How they ended'), h('div.list', null, endStats())] : null,
-    h('h2', null, 'Recent'), h('div.list', null, S.timers.slice(0, 8).map(t => h('button.item', { onclick: () => openTimer(t) },
+    h('h2', null, 'Recent'), h('div.list', null, lockGroups().slice(0, 8).map(lockRow)));
+}
+/* one row per lock, however many maintenance unlocks it had */
+function lockRow(g) {
+  const t0 = g.ts[0], last = g.ts.at(-1), mid = g.ts.slice(0, -1), kinds = {};
+  mid.forEach(t => { const k = t.end_kind === 'release' ? TM('release') || 'Release' : TM('break') || 'Maintenance'; kinds[k] = (kinds[k] || 0) + 1; });
+  const unl = Object.entries(kinds).map(([k, n]) => `${n} ${k.toLowerCase()} unlock${n === 1 ? '' : 's'}`).join(', '), add = sum(g.ts.flatMap(t => (t.added || []).map(a => a.hours)));
+  return h('button.item', { onclick: () => g.ts.length > 1 ? lockParts(g) : openTimer(t0) },
+    h('div.d', null, show(t0.started_at, t0.tz, { day: 'numeric' }), h('span', null, show(t0.started_at, t0.tz, { month: 'short' }))),
+    h('div.t', null, durText(g.on) + (g.open ? ' so far' : '')),
+    h('div.m', null, [show(t0.started_at, t0.tz, { hour: 'numeric', minute: '2-digit' }), unl ? `${unl} (${durText(sum(g.gaps))} off)` : null, last.ended_at ? endText(last) : null, add ? `+${daysText(add)} added` : null].filter(Boolean).join(' · ')));
+}
+function lockParts(g) {
+  sheet(`${durText(g.on)} ${label('timer').toLowerCase()}`, [h('p.dim', { style: 'margin:-14px 4px 18px' }, `${plural(g.ts.length, 'part')}, with ${durText(sum(g.gaps))} unlocked in between. Tap one to change it.`),
+    h('div.list', null, [...g.ts].reverse().map(t => h('button.item', { onclick: () => openTimer(t) },
       h('div.d', null, show(t.started_at, t.tz, { day: 'numeric' }), h('span', null, show(t.started_at, t.tz, { month: 'short' }))),
-      h('div.t', null, durText((t.ended_at ? new Date(t.ended_at) : new Date()) - new Date(t.started_at)) + (t.ended_at ? '' : ' so far')), h('div.m', null, [show(t.started_at, t.tz, { hour: 'numeric', minute: '2-digit' }), endText(t), (t.added || []).length ? `+${daysText(sum(t.added.map(a => a.hours)))} added` : null].filter(Boolean).join(' · '))))));
+      h('div.t', null, durText((t.ended_at ? new Date(t.ended_at) : new Date()) - new Date(t.started_at)) + (t.ended_at ? '' : ' so far')),
+      h('div.m', null, [show(t.started_at, t.tz, { hour: 'numeric', minute: '2-digit' }), endText(t)].filter(Boolean).join(' · ')))))], closeSheet, closeSheet, 'Done');
 }
 /* the keyholder adds time. With a target it moves the target; without one it is kept as a running total. */
 function openAdd(open, idx) {
@@ -1110,7 +1138,7 @@ document.addEventListener('visibilitychange', () => {
   else if (locked || (store.get('face') && Date.now() - away > 6e4)) { lock(); unlock(); }
   else { cover.hidden = true; if (S.user && !S.sheet && Date.now() - away > 1e4) load().then(render).catch(() => {}); }
 });
-setInterval(() => { const o = S.timers.find(t => !t.ended_at), c = $('#clock'); if (o && c && !document.hidden) c.replaceWith(clockNode(Date.now() - new Date(o.started_at))); }, 15e3);
+setInterval(() => { const o = S.timers.find(t => !t.ended_at), c = $('#clock'); if (o && c && !document.hidden) c.replaceWith(clockNode(lockedNow())); }, 15e3);
 
 /* ---------- start ---------- */
 async function start() {

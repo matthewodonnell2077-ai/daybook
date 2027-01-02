@@ -18,7 +18,7 @@ const GR={Presses:['bench','ohp','incline','hammer','sachest','sashoulder','satr
 const ME={shoulders:'Shoulders',bicep:'Bicep',waist:'Waist',hips:'Hips'};
 const LS={get(k){try{return JSON.parse(localStorage.getItem('ll_'+k))}catch{return null}},set(k,v){try{localStorage.setItem('ll_'+k,JSON.stringify(v))}catch{}}};
 let db=null,prog=LS.get('prog'),hist=[],sess=[],meas=[],hdocs={},H={},tab='train',draft=LS.get('draft'),sel=null,nexts=null,shown=12,tEnd=0,tInt,beeped=true,ac;
-let feed=LS.get('feed')||{},lift='bench',lmode='e1',hgrp='body',hmet='sleep',hrange=90,grp='Presses',cmet='sleep',started={};
+let feed=LS.get('feed')||{},lift='bench',lmode='e1',hgrp='body',hmet='sleep',hrange=90,grp='Presses',cmet=null,started={};
 const all=()=>[...hist,...sess].sort((a,b)=>a.date<b.date?1:a.date>b.date?-1:(b.saved||0)-(a.saved||0));
 const say=(t,keep)=>{$('msg').hidden=!t;$('msg').textContent=t||'';clearTimeout(say.t);if(t&&!keep)say.t=setTimeout(()=>$('msg').hidden=true,6000)};
 const defs=()=>{const o={};if(prog)for(const d of prog.order)for(const e of prog.days[d])o[e.k]=e;return o};
@@ -200,14 +200,14 @@ function compare(){
  const addF=(k,n,say,u,d,get)=>{const P=[];for(const s of S){const y=score(s,grp),x=get(s);if(y!=null&&x!=null)P.push({x,y,t:`${fd(s.date)}: ${nf(x,d)}${u?' '+u:''}, ${nf(y)}% of reps`})}if(P.length<6)return;const o=P.map(p=>p.x).sort((a,b)=>a-b),med=o[Math.floor(o.length/2)],hi=P.filter(p=>p.x>=med),lo=P.filter(p=>p.x<med);if(hi.length<3||lo.length<3)return;const r=corr(P);F.push({k,n,say,u,d,P,med,hi,lo,r,sig:P.length>=12&&Math.abs(r)>2.7/Math.sqrt(P.length)})};
  for(const k in M)if(M[k].lag!=null)addF(k,M[k].n,M[k].say,M[k].u,M[k].d||0,s=>H[add(s.date,-M[k].lag)]?.[k]);
  addF('gap','Days since last session','','days',0,s=>{const i=ds.indexOf(s.date);return i>0?Math.min(14,gap(ds[i-1],s.date)):null});
- if(!F.length){$('cfind').textContent='Not enough sessions with health data yet';$('csay').textContent='It needs at least six sessions that have a reading from the day before.';$('cl').innerHTML='';$('ct').textContent='';$('cch').innerHTML='';$('cch')._o=null;return}
- F.sort((a,b)=>Math.abs(b.r)-Math.abs(a.r));const t=F[0];if(!F.some(f=>f.k===cmet))cmet=t.k;const sg=F.filter(f=>f.sig);
+ if(!F.length){const n=S.filter(s=>score(s,grp)!=null).length,g=grp==='Everything'?'':grp.toLowerCase()+' ';$('cfind').textContent=n<6?`Not enough ${g}sessions yet`:'Not enough health readings yet';$('csay').textContent=n<6?`You have ${n} with target reps to score. It needs at least 6.`:`You have ${n} ${g}sessions, but it needs at least 6 with a health reading from the day before.`;$('cl').innerHTML='';$('ct').textContent='';$('cch').innerHTML='';$('cch')._o=null;return}
+ /* links first, strongest at the top, then the rest */F.sort((a,b)=>b.sig-a.sig||Math.abs(b.r)-Math.abs(a.r));const t=F[0];if(!F.some(f=>f.k===cmet))cmet=t.k;const sg=F.filter(f=>f.sig);
  $('cfind').textContent=sg.length?`${t.n} shows the strongest link, ${t.r>0?'more':'less'} went with more reps`:'Nothing clearly links to your reps yet';
  $('csay').textContent=sg.length?`Checked ${F.length} measures. With that many, one can look linked by chance, so treat it as something to watch.`:`Checked ${F.length} measures. Any gaps below are small enough to be chance.`;
- $('cl').innerHTML=F.map(f=>{const a=mean(f.hi.map(p=>p.y)),b=mean(f.lo.map(p=>p.y)),l=nf(f.med,f.d)+(f.u?' '+f.u:'');return`<button class="cmp" data-k="${f.k}" aria-pressed="${f.k===cmet}"><strong>${esc(f.n)}</strong> <span class="m">${esc(f.say)}${f.say?'. ':''}${f.P.length} sessions. ${f.sig?'Possible link':'No clear link'}</span><span class="bar"><span>${esc(l)} or more</span><i style="width:${a}%"></i><b>${nf(a)}%</b></span><span class="bar"><span>Under ${esc(l)}</span><i class="lo" style="width:${b}%"></i><b>${nf(b)}%</b></span></button>`}).join('');
+ $('cl').innerHTML=F.map((f,i)=>{const hd=sg.length&&(i===0||i===sg.length)?`<h3 style="margin:22px 0 2px">${i===0?(sg.length>1?'Possible links':'Possible link'):'No clear link'}</h3>`:'';const a=mean(f.hi.map(p=>p.y)),b=mean(f.lo.map(p=>p.y)),l=nf(f.med,f.d)+(f.u?' '+f.u:'');return hd+`<button class="cmp" data-k="${f.k}" aria-pressed="${f.k===cmet}"><strong>${esc(f.n)}</strong> <span class="m">${esc(f.say)}${f.say?'. ':''}${f.P.length} sessions${sg.length?'':'. No clear link'}</span><span class="bar"><span>${esc(l)} or more</span><i style="width:${a}%"></i><b>${nf(a)}%</b></span><span class="bar"><span>Under ${esc(l)}</span><i class="lo" style="width:${b}%"></i><b>${nf(b)}%</b></span></button>`}).join('');
  const c=F.find(f=>f.k===cmet);$('ct').textContent=c.n+' against share of reps hit';chart($('cch'),{pts:c.P,y:[0,100],label:$('ct').textContent,fx:x=>nf(x,c.d)+(c.u?' '+c.u:'')});
 }
-$('cg').onclick=e=>{if(e.target.dataset.k){grp=e.target.dataset.k;compare()}};$('cl').onclick=e=>{const b=e.target.closest('[data-k]');if(b){cmet=b.dataset.k;compare()}};
+$('cg').onclick=e=>{if(e.target.dataset.k){grp=e.target.dataset.k;cmet=null;compare()}};$('cl').onclick=e=>{const b=e.target.closest('[data-k]');if(b){cmet=b.dataset.k;compare()}};
 
 /* ---- automatic feed: sleep and daily numbers the iPhone Shortcuts upload to Supabase. Read only. ---- */
 const SQL="select (night+1)::text as d,'sleep' as m,round(asleep/60.0,2)::float8 as v,updated_at::text as u from public.sleep where night>='2026-12-27' union all select day::text,metric,value::float8,updated_at::text from public.health_days order by 1";
